@@ -193,11 +193,52 @@ void peano4::grid::tests::GridControlEventTest::testSortWithinMerge() {
 #endif
 }
 
+void peano4::grid::tests::GridControlEventTest::testMergeDoesNotFillGaps() {
+#if Dimensions == 2
+  std::vector<GridControlEvent> events;
+  // Events of 3.03 blocks around the blocks which are at least three blocks
+  // away from the centre block (0,0), i.e. no event touches the centre block
+  // or its direct neighbours
+  for (int i = -5; i <= 5; i++) {
+    for (int j = -5; j <= 5; j++) {
+      if (std::max(std::abs(i), std::abs(j)) >= 3) {
+        events.push_back(GridControlEvent(
+          GridControlEvent::RefinementControl::Erase, {i - 1.515, j - 1.515}, {3.03, 3.03}, {1.1, 1.1}
+        ));
+      }
+    }
+  }
+  const std::vector<GridControlEvent> merged = peano4::grid::merge(events, 0.1);
+
+  auto contains = [](const GridControlEvent& event, double x, double y) -> bool {
+    return x >= event.getOffset(0) - 1e-8 and x <= event.getOffset(0) + event.getWidth(0) + 1e-8
+           and y >= event.getOffset(1) - 1e-8 and y <= event.getOffset(1) + event.getWidth(1) + 1e-8;
+  };
+  // Sample points which are not covered by any event have to stay uncovered,
+  // and covered ones have to stay covered
+  for (double x = -6.4; x < 6.5; x += 0.1) {
+    for (double y = -6.4; y < 6.5; y += 0.1) {
+      bool coveredBefore = false;
+      bool coveredAfter  = false;
+      for (const auto& event : events) {
+        coveredBefore |= contains(event, x, y);
+      }
+      for (const auto& event : merged) {
+        coveredAfter |= contains(event, x, y);
+      }
+      validateWithParams2(coveredBefore == coveredAfter, x, y);
+    }
+  }
+  validate(merged.size() < events.size());
+#endif
+}
+
 void peano4::grid::tests::GridControlEventTest::run() {
   testMethod(testMerge1);
   testMethod(testMerge2);
   testMethod(testMerge3);
   testMethod(testSortWithinMerge);
+  testMethod(testMergeDoesNotFillGaps);
 }
 
 #ifdef UseTestSpecificCompilerSettings

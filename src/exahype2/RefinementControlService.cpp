@@ -83,6 +83,18 @@ void exahype2::RefinementControlService::receiveDanglingMessages() {
 #endif
 }
 
+void exahype2::RefinementControlService::eraseAllEvents() {
+  tarch::multicore::RecursiveLock lock(_semaphore);
+  if (not _committedEvents.empty() or not _localNewEvents.empty()) {
+    logInfo("eraseAllEvents()", "erase refine and erase events: " << toString());
+  }
+  _localNewEvents.clear();
+  _localNewSiblingEraseEvents.clear();
+  _remoteNewEvents.clear();
+  _committedEvents.clear();
+}
+
+
 std::string exahype2::RefinementControlService::toString() const {
   std::ostringstream msg;
   msg

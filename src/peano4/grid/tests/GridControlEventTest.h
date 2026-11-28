@@ -100,6 +100,18 @@ peano4::grid::merge(...)  merge two adjacent events ((refinementControl=Refine,o
      *
      */
     void testSortWithinMerge();
+
+    /**
+     * A merge must not cover anything that no event covers
+     *
+     * The events overlap and surround a gap, as the erase requests of the
+     * ::exahype2::RefinementControlService do around a region which has to
+     * stay fine: One event per block of a lattice of 11x11 blocks, which
+     * covers the block and its neighbours, apart from the blocks next to the
+     * centre. Merging two overlapping events into their bounding box once
+     * filled this gap, and Peano coarsened cells which had not asked for it.
+     */
+    void testMergeDoesNotFillGaps();
   public:
     GridControlEventTest();
     virtual void run() override;

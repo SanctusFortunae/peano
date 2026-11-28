@@ -469,13 +469,24 @@ bool peano4::grid::internal::twoEventsAreAdjacent(
     tarch::la::volume(rhs.getWidth()),
     tolerance
   );
-  const double fusedEventsSize = tarch::la::volume(lhs.getWidth())
-                                 + tarch::la::volume(rhs.getWidth());
+  double overlapSize = 1.0;
+  for (int d = 0; d < Dimensions; d++) {
+    overlapSize *= std::max(
+      0.0,
+      std::min(lhs.getOffset()(d) + lhs.getWidth()(d), rhs.getOffset()(d) + rhs.getWidth()(d))
+        - std::max(lhs.getOffset()(d), rhs.getOffset()(d))
+    );
+  }
+  const double unionSize = tarch::la::volume(lhs.getWidth())
+                           + tarch::la::volume(rhs.getWidth()) - overlapSize;
+  // The union of two boxes which form a box has the size of the bounding box,
+  // but only up to round-off
+  const double roundOffTolerance = 1e-10 * tarch::la::volume(boundingEventSize);
   return tarch::la::equals(lhs.getH(), rhs.getH(), relativeTolerance)
          and tarch::la::smallerEquals(
            tarch::la::volume(boundingEventSize),
-           fusedEventsSize,
-           relativeTolerance
+           unionSize,
+           relativeTolerance + roundOffTolerance
          );
 };
 

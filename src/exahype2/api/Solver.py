@@ -67,11 +67,15 @@ class Solver(abc.ABC):
 
         """
 
-        ## Name of the last task of each time step without the solver's name
-        ## as prefix, i.e. the task is called {SolverName}_ followed by this
-        ## string. It evaluates the adaptivity criterion and re-enables and
-        ## informs the load balancing.
-        DYNAMIC_MESH_REFINEMENT_TASK_NAME = "Dynamic mesh refinement and load balancing"
+        ## Names of the tasks which embed a time step into the load balancing
+        ## and AMR, without the solver's name as prefix, i.e. the tasks are
+        ## called {SolverName}_ followed by the string.
+        ## The refinement task is a cell task: It evaluates the adaptivity
+        ## criterion. The tasks that enable and disable the load balancing are
+        ## global tasks, as they act in the begin and end of the step.
+        DYNAMIC_MESH_REFINEMENT_TASK_NAME = "Dynamic mesh refinement"
+        DISABLE_LOAD_BALANCING_TASK_NAME = "Disable load balancing"
+        ENABLE_LOAD_BALANCING_TASK_NAME = "Enable load balancing"
 
         ## Name of the task that reconstructs the solution's patch with its
         ## halo from the cell and the faces, without the solver's name as
@@ -119,17 +123,21 @@ class Solver(abc.ABC):
 
             The routine adds two tasks to time_step:
 
-            - {SolverName}_Disable load balancing: switches the load
-              balancing off throughout the time step. All tasks of the graph
-              that do not depend on anything else wait for it.
-            - {SolverName}_Dynamic mesh refinement and load balancing
-              (DYNAMIC_MESH_REFINEMENT_TASK_NAME): evaluates the adaptivity
-              criterion if the solver has one, i.e. it collects the refine and
-              erase requests for the mesh adaptation phase, and then
-              switches the load balancing on again and informs it that the
-              time step has finished. It waits for all tasks of the graph that
+            - {SolverName}_Disable load balancing
+              (DISABLE_LOAD_BALANCING_TASK_NAME), a GLOBAL_START_OF_STEP task:
+              switches the load balancing off throughout the time step. All
+              tasks of the graph that do not depend on anything else wait for it.
+            - {SolverName}_Dynamic mesh refinement
+              (DYNAMIC_MESH_REFINEMENT_TASK_NAME), a cell task: evaluates the
+              adaptivity criterion if the solver has one, i.e. it collects the
+              refine and erase requests for the mesh adaptation phase.
+              It waits for all tasks of the graph that
               nothing else waits for. Global tasks do not count: The
               task runs last in the step, so no other task may wait for it.
+            - {SolverName}_Enable load balancing
+              (ENABLE_LOAD_BALANCING_TASK_NAME), a GLOBAL_END_OF_STEP task which
+              depends on the refinement: switches the load balancing on again
+              and informs it that the time step has finished.
 
             The tasks pick up whatever is in time_step when the routine is
             called. Consequently, construct_output() calls it last if its flag
@@ -174,7 +182,9 @@ class Solver(abc.ABC):
             ]
 
             disable_task = peano4.api.taskgraph.Task(
-                name=f"{solver.name}_Disable load balancing", entity=Entity.CELL
+                name=f"{solver.name}_{self.DISABLE_LOAD_BALANCING_TASK_NAME}",
+                entity=Entity.GLOBAL_START_OF_STEP,
+                may_spawn_background_tasks=False,
             )
             disable_task.add_action_set(
                 toolbox.loadbalancing.api.actionsets.ToggleLoadBalancing(
@@ -185,12 +195,6 @@ class Solver(abc.ABC):
                 source.add_dependency(disable_task)
             time_step.add_task(disable_task)
 
-            refinement_task = peano4.api.taskgraph.Task(
-                name=f"{solver.name}_{self.DYNAMIC_MESH_REFINEMENT_TASK_NAME}",
-                entity=Entity.CELL,
-                may_spawn_background_tasks=False,
-            )
-            refinement_task.use_cell(solver._patch, Access.READ_AND_WRITE)
             dynamic_mesh_refinement = create_dynamic_mesh_refinement_action_set(
                 solver,
                 self.patch_size,
@@ -198,16 +202,32 @@ class Solver(abc.ABC):
                 min_volume_size=self.min_volume_size,
                 max_volume_size=self.max_volume_size,
             )
+            refinement_task = peano4.api.taskgraph.Task(
+                name=f"{solver.name}_{self.DYNAMIC_MESH_REFINEMENT_TASK_NAME}",
+                entity=Entity.CELL
+                if dynamic_mesh_refinement is not None
+                else Entity.GLOBAL,
+                may_spawn_background_tasks=False,
+            )
             if dynamic_mesh_refinement is not None:
+                refinement_task.use_cell(solver._patch, Access.READ_AND_WRITE)
                 refinement_task.add_action_set(dynamic_mesh_refinement)
-            refinement_task.add_action_set(
+            for sink in sinks:
+                refinement_task.add_dependency(sink)
+            time_step.add_task(refinement_task)
+
+            enable_task = peano4.api.taskgraph.Task(
+                name=f"{solver.name}_{self.ENABLE_LOAD_BALANCING_TASK_NAME}",
+                entity=Entity.GLOBAL_END_OF_STEP,
+                may_spawn_background_tasks=False,
+            )
+            enable_task.add_action_set(
                 toolbox.loadbalancing.api.actionsets.LoadBalancing(
                     enable_load_balancing=True
                 )
             )
-            for sink in sinks:
-                refinement_task.add_dependency(sink)
-            time_step.add_task(refinement_task)
+            enable_task.add_dependency(refinement_task)
+            time_step.add_task(enable_task)
 
         def create_default_mesh_adaptation(self) -> "Solver.MeshAdaptation":
             """!
@@ -225,19 +245,22 @@ class Solver(abc.ABC):
         class NumericalSchemeGenerator(abc.ABC):
             """!
             Specify which versions of a numerical scheme should be generated here.
-            Each configuration specifies the target architecture and whether the variant 
+            Each configuration specifies the target architecture and whether the variant
             is stateless.
-            The multiple configurations can generate multiple verisons of a function for 
-            the purpose of microbenchmarking, but a kernel call is only generated for one 
+            The multiple configurations can generate multiple verisons of a function for
+            the purpose of microbenchmarking, but a kernel call is only generated for one
             at a time.
             """
-            def __init__(self, solver: Solver, configurations: list[KernelConfiguration]):
+
+            def __init__(
+                self, solver: Solver, configurations: list[KernelConfiguration]
+            ):
                 self._solver = solver
                 self._configurations = configurations
 
             def reset_configurations(self):
                 self._configurations.clear()
-            
+
             def add_configuration(self, new_configuration: KernelConfiguration):
                 self._configurations.append(new_configuration)
 
@@ -253,6 +276,14 @@ class Solver(abc.ABC):
         Abstract - concrete solvers have to provide a subclass that
         implements construct_output().
 
+        """
+
+        PROJECT_ON_FACES_TASK_NAME = "Project on faces"
+        """!
+        Name, without solver prefix, of the setup task which projects the
+        initial condition of a solver onto the faces. Whoever needs the
+        halos of the initial condition hooks in behind it
+        (@ref exagrype.api.FOSOSolver).
         """
 
         def __init__(self, solver: "Solver"):
@@ -759,12 +790,12 @@ class Solver(abc.ABC):
 
     @property
     def auxiliary_variables(self) -> List["AuxiliaryVariables"]:
-        """! All sets of auxiliary variables in the order they have been attached """
+        """! All sets of auxiliary variables in the order they have been attached"""
         return list(self._auxiliary_variables)
 
     @property
     def number_of_auxiliary_variables(self) -> int:
-        """! Total number of entries of all sets of auxiliary variables """
+        """! Total number of entries of all sets of auxiliary variables"""
         return sum(auxiliary.size for auxiliary in self._auxiliary_variables)
 
     def auxiliary_variable_offset(self, auxiliary: "AuxiliaryVariables") -> int:
@@ -788,7 +819,7 @@ class Solver(abc.ABC):
         Any number of sets can be attached. They have to be attached before
         the code is generated. Each set is held by its own cell data object.
         The first solver which a set is attached to owns it and initialises
-        it. Further solvers can attach the same set object and thereby share
+        it (@ref exahype2.api.InitAuxiliaryVariablesPointWisely). Further solvers can attach the same set object and thereby share
         the data. @ref exahype2.api.AuxiliaryVariables explains the impact
         on the C++ signatures.
 
@@ -810,16 +841,16 @@ class Solver(abc.ABC):
                 f"Solver {self._name} has other auxiliary variables of name {auxiliary.name} already"
             )
         if auxiliary.argument_name == auxiliary.name:
-            raise ValueError(f"Auxiliary variables {auxiliary.name} are not distinguishable from their argument")
+            raise ValueError(
+                f"Auxiliary variables {auxiliary.name} are not distinguishable from their argument"
+            )
         if auxiliary.owner is None:
             auxiliary._owner = self
         self._auxiliary_variables.append(auxiliary)
 
     def signature_of(self, term: PDETerm) -> str:
-        """! The signature of a PDE term including the pointers to the auxiliary variables """
-        from .AuxiliaryVariables import extend_signature
-
-        return extend_signature(term.SIGNATURE, self)
+        """! The signature of a PDE term, including the pointers to the auxiliary variables if the term receives them"""
+        return term.generator_for(self).signature
 
     @property
     def user_solver_includes(self) -> str:

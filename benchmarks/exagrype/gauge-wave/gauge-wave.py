@@ -46,6 +46,7 @@ The script has to be told what to do. It requires a build mode and a scheme:
 ~~~~~~~~~~~~~~~~~~~~~~~
 python3 gauge-wave.py --mode release --scheme rk4fd4
 python3 gauge-wave.py --mode debug --scheme fv --mesh-size 0.1
+python3 gauge-wave.py --mode release --scheme rk4fd4 --formulation so
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 Use `--help` to see all options. `--mode release` builds an optimised executable
@@ -54,8 +55,9 @@ task graphs. `--mesh-size` is the edge length h of one grid cell. The default is
 mesh cells with patches of 9x9x9 grid cells. The mesh is regular and refined by factors of
 three, i.e. h is rounded to patch size over 3^k (the patch size can be set via
 `--patch-size`, but the root cell is refined at least once). `--compiler` switches
-between the task graph compilers (sequential, fusion which is the default, and the
-producer-consumer variants of both), `--end-time`, `--threads` and `--directory` do what
+between the task graph compilers of @ref peano4.api.taskgraph.compiler.Compilers (default:
+fusion), `--load-balancing` splits the domain into several
+trees (default: none, i.e. one tree), and `--end-time`, `--threads` and `--directory` do what
 they say.
 
 The script generates the C++ code, the Makefile, and compiles the executable. Run the
@@ -79,7 +81,13 @@ estimates the convergence order p ~ log(e(3h)/e(h))/log(3), and exits with a non
 status if the order between the two finest meshes of a scheme falls below a threshold. It
 is run via the skill `exahype2:integration-test` (see
 documentation/exahype2/integration-test/SKILL.md). Whenever you change a numerical scheme, the
-task graph, the kernels or the code generation, this is the test to rerun.
+task graph, the kernels or the code generation, this is the test to rerun. It runs all
+setups with a single tree first and then with the load balancing SpreadOut, each with the
+task graph compilers of @ref peano4.api.taskgraph.compiler.Compilers.
+
+The study runs both formulations (--formulation fo and so). The picture, the table and the
+discussion below stem from the first-order formulation. We have no reference results for the
+second-order one yet.
 
 | scheme | h = 1/9 | h = 1/27 | order | h = 1/81 | order |
 |---|---|---|---|---|---|
@@ -131,6 +139,7 @@ import argparse
 import os
 
 import peano4.api
+import peano4.api.taskgraph.compiler.Compilers
 import exahype2.api
 import exagrype.api
 
@@ -192,29 +201,32 @@ parser.add_argument(
     "Differences with Runge-Kutta of order 1 to 4 (rk1fd4, ..., rk4fd4).",
 )
 parser.add_argument(
+    "--formulation",
+    choices=["fo", "so"],
+    default="fo",
+    help="CCZ4 formulation: first-order (fo, exagrype.api.FOCCZ4Solver, default) or "
+    "first-order second-order (so, exagrype.api.FOSOSolver), which reconstructs the "
+    "first derivatives instead of evolving them.",
+)
+parser.add_argument(
+    "--load-balancing",
+    choices=["none", "spread-out", "spread-out-once-grid-stagnates"],
+    default="none",
+    help="Load balancing: none, i.e. a single tree, or "
+    "toolbox::loadbalancing::strategies::SpreadOut or SpreadOutOnceGridStagnates "
+    "(default: none)",
+)
+parser.add_argument(
     "--compiler",
-    choices=[
-        "sequential",
-        "fusion",
-        "producer-consumer",
-        "producer-consumer-fusion",
-        "producer-consumer-chains",
-    ],
+    choices=list(peano4.api.taskgraph.compiler.Compilers.COMPILERS),
     default="fusion",
     help="Task graph compiler: one traversal per task (sequential), tasks fused "
-    "into as few traversals as possible (fusion, default), or the same two "
-    "variants with cell tasks spawned as producer-consumer tasks.",
+    "into as few traversals as possible (fusion, default), cell tasks spawned as "
+    "producer-consumer tasks (producer-consumer*), or the task graph assembly (assembly*).",
 )
 args = parser.parse_args()
 
-compilers = peano4.api.taskgraph.compiler
-task_graph_compiler = {
-    "sequential": compilers.Sequential.translate,
-    "fusion": compilers.FuseSteps.translate,
-    "producer-consumer": compilers.CellTaskProducerConsumer.translate_with_sequential,
-    "producer-consumer-fusion": compilers.CellTaskProducerConsumer.translate_with_fusion,
-    "producer-consumer-chains": compilers.CellTaskProducerConsumer.translate_with_chains_and_fusion,
-}[args.compiler]
+task_graph_compiler = peano4.api.taskgraph.compiler.Compilers.COMPILERS[args.compiler]
 
 ## The grid construction refines every cell whose edge length is greater than
 ## or equal to volume_size times the patch size, i.e. the grid cells end up
@@ -251,15 +263,29 @@ project = exahype2.api.Project(
     executable="gauge-wave",
 )
 
-solver = exagrype.api.FOCCZ4Solver("CCZ4")
-solver.add_pde_term(exagrype.api.initialvalues.gauge_wave())
+## scheme_owner holds the numerical scheme and is added to the project. For the
+## second-order formulation, it is the pair of CCZ4 and reconstruction solver.
+## Both formulations call the CCZ4 solver CCZ4, i.e. their plot files have the
+## same name.
+if args.formulation == "fo":
+    solver = exagrype.api.FOCCZ4Solver("CCZ4")
+    solver.add_pde_term(exagrype.api.initialvalues.gauge_wave())
+    scheme_owner = solver
+else:
+    # The initial condition sets the 25 evolved unknowns only; the setup
+    # reconstructs the derivatives
+    scheme_owner = exagrype.api.FOSOSolver(
+        "CCZ4",
+        initial_condition=exagrype.api.initialvalues.gauge_wave_evolved_variables(),
+    )
+    solver = scheme_owner.ccz4
 
 if args.scheme in ["fv", "fv-optimistic"]:
     if args.scheme == "fv":
         scheme_class = exahype2.api.fv.RusanovWithExplicitEuler
     else:
         scheme_class = exahype2.api.fv.RusanovWithOptimisticExplicitEuler
-    solver.numerical_scheme = scheme_class(solver, patch_size)
+    scheme_owner.numerical_scheme = scheme_class(solver, patch_size)
     solver.grid_construction = exahype2.api.fv.SetupSimulationOverRegularGrid(
         solver, volume_size=volume_size
     )
@@ -273,13 +299,18 @@ if args.scheme in ["fv", "fv-optimistic"]:
         solver.plotter.add_plot_filter([0.0, 0.49, 0.49], [1.0, 0.02, 0.02])
 else:
     Kernel = exahype2.api.rkfd4.CentralDifferencesWithRungeKutta.RightHandSideKernel
-    solver.numerical_scheme = exahype2.api.rkfd4.CentralDifferencesWithRungeKutta(
+    scheme_owner.numerical_scheme = exahype2.api.rkfd4.CentralDifferencesWithRungeKutta(
         solver,
         patch_size,
         rk_order=int(args.scheme[2]),
         right_hand_side_kernel=Kernel.CentralDifferencesWithLopsidedAdvection,
         advection_velocity=exagrype.api.FOCCZ4Solver.ADVECTION_VELOCITY,
         advected_quantities=solver.advected_quantities(),
+        # The second-order solver computes the pure second derivatives with the
+        # compact stencil
+        auxiliary_derivatives=(
+            solver.auxiliary_derivatives() if args.formulation == "so" else None
+        ),
     )
     solver.grid_construction = exahype2.api.rkfd4.SetupSimulationOverRegularGrid(
         solver, volume_size=volume_size
@@ -293,7 +324,7 @@ else:
     if args.plot_along_x_axis:
         solver.plotter.add_plot_filter([0.0, 0.49, 0.49], [1.0, 0.02, 0.02])
 
-project.add_solver(solver)
+project.add_solver(scheme_owner)
 project.compiler = task_graph_compiler
 
 project.set_global_simulation_parameters(
@@ -304,6 +335,17 @@ project.set_global_simulation_parameters(
     max_end_time=end_time,
     periodic_BC=[True, True, True],
 )
+
+LOAD_BALANCING_STRATEGIES = {
+    "spread-out": "toolbox::loadbalancing::strategies::SpreadOut",
+    "spread-out-once-grid-stagnates": "toolbox::loadbalancing::strategies::SpreadOutOnceGridStagnates",
+}
+# Without a load balancing, the domain is never split, i.e. there is one tree
+if args.load_balancing != "none":
+    project.set_load_balancing(
+        LOAD_BALANCING_STRATEGIES[args.load_balancing],
+        "new ::exahype2::LoadBalancingConfiguration()",
+    )
 
 if args.threads is not None:
     project.set_number_of_threads(args.threads)

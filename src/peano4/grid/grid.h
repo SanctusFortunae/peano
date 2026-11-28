@@ -415,11 +415,22 @@ namespace peano4 {
       /**
        * Are two events adjacent
        *
-       * Two events are adjacent if they have the same h, and if the sum of
-       * their bounding box volumes is roughly the same as the bounding box
-       * volume of the merger. We notice that the name is slightly wrong:
-       * We are not only flagging adjacent events, we are even searching for
-       * adjacent events of the same size.
+       * Two events are adjacent if they have the same h, and if the volume of
+       * their union is roughly the same as the volume of their bounding box,
+       * i.e. if merging them covers nothing that none of them covers. We
+       * notice that the name is slightly wrong: We are not only flagging
+       * adjacent events, we are even searching for adjacent events of the same
+       * size, and they may overlap.
+       *
+       * ## Why the overlap must not count twice
+       *
+       * The routine once compared the bounding box with the sum of the two
+       * volumes. If two events overlap, this sum is bigger than their union,
+       * so their bounding box passed even if it held regions which neither
+       * of them covered. Repeated merges then filled gaps: With the Euler
+       * point source, the erase requests surrounded the cells at the source,
+       * which had not asked to be coarsened. They were merged into one event
+       * over the whole domain, and Peano coarsened the source.
        */
       bool twoEventsAreAdjacent(
         const peano4::grid::GridControlEvent& lhs, const peano4::grid::GridControlEvent& rhs, double Tolerance

@@ -132,6 +132,18 @@ public:
    */
   void finishStep();
 
+  /**
+   * Erase all refine and erase events
+   *
+   * Drops the new events, including the erase requests of sibling groups and
+   * the ones received from other ranks, and the committed ones, i.e. the
+   * service does not hand any of them to Peano. exahype2::runSimulation()
+   * calls this after a time step with a time step size of zero. The call
+   * affects the events of this rank only. Copies which finishStep() has
+   * already sent to other ranks remain valid there.
+   */
+  void eraseAllEvents();
+
   std::string toString() const;
 
   void merge(const RefinementControl& control);

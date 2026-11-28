@@ -61,7 +61,17 @@ namespace exahype2 {
    *   loop has terminated, the master plots a final time if wantsToPlot()
    *   holds.
    * - Right after each time step, the global master runs meshAdaptation if
-   *   isMeshAdaptationRequired() holds. It never runs meshAdaptation if
+   *   isMeshAdaptationRequired() holds. If the time step has run with a time
+   *   step size of zero, the master first erases all refine and erase events
+   *   (exahype2::RefinementControlService::eraseAllEvents()). This holds for the
+   *   very first time step and for each step right after a mesh adaptation. In
+   *   the first one, the solution still is the initial condition, which does not
+   *   tell what the source terms or other drivers are going to create: With a
+   *   uniform initial state, a gradient-based criterion asks to erase every
+   *   cell, including the ones which hold a source. The adaptivity criteria
+   *   themselves do not consider the time step size. The setup is not affected.
+   *   With MPI, only the events of the global master are erased this way.
+   *   It never runs meshAdaptation if
    *   this runner has no mesh sweeps at all, i.e. if no solver has
    *   contributed to the mesh adaptation phase. If the mesh adaptation has
    *   changed the mesh, it resets the time step size to zero
