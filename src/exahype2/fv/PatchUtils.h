@@ -125,6 +125,55 @@ namespace exahype2 {
     }
 
 
+    /**
+     * Centre of a face between two volumes of a patch
+     *
+     * The face is the one between the volume left of it along the normal and
+     * the volume right of it, i.e. its centre is the centre of the left volume
+     * plus half a volume size along the normal. The face may be a face of the
+     * patch, i.e. one of the two volumes may belong to the halo. The kernels
+     * evaluate the nonconservative product on these faces.
+     *
+     * In contrast to getFaceCentre(), the routine works with the centre of the
+     * patch and the volumes within it.
+     *
+     * @param x                  Centre of the cell, i.e. of the patch
+     * @param h                  Size of the cell
+     * @param normal             Normal of the face, i.e. 0 or 1
+     * @param rightVolumeIndex   Index of the volume right of the face. Along
+     *                           the normal, it is in
+     *                           0..numberOfVolumesPerAxisInPatch.
+     */
+    static tarch::la::Vector<2,double>  getCentreOfFaceWithinPatch(
+      const tarch::la::Vector<2,double>&  x,
+      const tarch::la::Vector<2,double>&  h,
+      int                                 numberOfVolumesPerAxisInPatch,
+      int                                 normal,
+      const tarch::la::Vector<2,int>&     rightVolumeIndex
+    )
+    //InlineMethod
+    {
+      tarch::la::Vector<2,double> result = getVolumeCentre(x,h,numberOfVolumesPerAxisInPatch,rightVolumeIndex);
+      result(normal) -= 0.5 * getVolumeSize(h,numberOfVolumesPerAxisInPatch)(normal);
+      return result;
+    }
+
+
+    static tarch::la::Vector<3,double>  getCentreOfFaceWithinPatch(
+      const tarch::la::Vector<3,double>&  x,
+      const tarch::la::Vector<3,double>&  h,
+      int                                 numberOfVolumesPerAxisInPatch,
+      int                                 normal,
+      const tarch::la::Vector<3,int>&     rightVolumeIndex
+    )
+    //InlineMethod
+    {
+      tarch::la::Vector<3,double> result = getVolumeCentre(x,h,numberOfVolumesPerAxisInPatch,rightVolumeIndex);
+      result(normal) -= 0.5 * getVolumeSize(h,numberOfVolumesPerAxisInPatch)(normal);
+      return result;
+    }
+
+
     static tarch::la::Vector<2,double>  getFaceCentre(
       const tarch::la::Vector<2,double>&  x,
       const tarch::la::Vector<2,double>&  h,
