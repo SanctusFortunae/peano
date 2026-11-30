@@ -66,6 +66,18 @@ parser.add_argument(
     action="store_true",
     help="Assess device kernels",
 )
+parser.add_argument(
+    "-cpp",
+    "--cpp",
+    action="store_true",
+    help="Assess C++ kernels",
+)
+parser.add_argument(
+    "-mlir",
+    "--mlir",
+    action="store_true",
+    help="Assess MLIR kernels",
+)
 args = parser.parse_args()
 
 project = exahype2.api.Project(
@@ -82,94 +94,96 @@ addition_includes = f"""
 
 function_calls = ""
 if args.cpu == True or args.gpu == False:
-    function_calls += f"""
-    assessKernel(wrapHostKernel<
-        cpp::nested::{solver_name}_timeStepWithRusanovStateless<
-            Abstract{solver_name}
-            >
-        >,
-        "host, AoSNested, serial, cpp, stateless",
-        launchingThreads,
-        ::tarch::accelerator::Device::HostDevice,
-        localPatches
-    );
-    """
-    function_calls += f"""
-    assessKernel(wrapFlattenedHostKernel<
-        cpp::cell_data_flattened_temporaries_nested::{solver_name}_timeStepWithRusanovStateless<
-            Abstract{solver_name}
-            >
-        >,
-        "host, AoS_CellDataFlattened_TemporariesNested, serial, cpp, stateless",
-        launchingThreads,
-        ::tarch::accelerator::Device::HostDevice,
-        localPatches
-    );
-    """
-    function_calls += f"""
-    assessKernel(wrapHostKernel<
-        cpp::cell_data_nested_temporaries_flattened::{solver_name}_timeStepWithRusanovStateless<
-            Abstract{solver_name}
-            >
-        >,
-        "host, AoS_CellDataNested_TemporariesFlattened, serial, cpp, stateless",
-        launchingThreads,
-        ::tarch::accelerator::Device::HostDevice,
-        localPatches
-    );
-    """
-    function_calls += f"""
-    assessKernel(wrapFlattenedHostKernel<
-        cpp::flattened::{solver_name}_timeStepWithRusanovStateless<
-            Abstract{solver_name}
-            >
-        >,
-        "host, AoSFlattened, serial, cpp, stateless",
-        launchingThreads,
-        ::tarch::accelerator::Device::HostDevice,
-        localPatches
-    );
-    """
-    function_calls += f"""
-    assessKernel(wrapMLIRNestedHostKernel<
-        mlir::nested::{solver_name}_timeStepWithRusanovStateless
-        >,
-        "host, AoSNested, serial, mlir, stateless",
-        launchingThreads,
-        ::tarch::accelerator::Device::HostDevice,
-        localPatches
-    );
-    """
-    function_calls += f"""
-    assessKernel(wrapMLIRFlattenedHostKernel<
-        mlir::cell_data_flattened_temporaries_nested::{solver_name}_timeStepWithRusanovStateless
-        >,
-        "host, AoS_CellDataFlattened_TemporariesNested, serial, mlir, stateless",
-        launchingThreads,
-        ::tarch::accelerator::Device::HostDevice,
-        localPatches
-    );
-    """
-    function_calls += f"""
-    assessKernel(wrapMLIRNestedHostKernel<
-        mlir::cell_data_nested_temporaries_flattened::{solver_name}_timeStepWithRusanovStateless
-        >,
-        "host, AoS_CellDataNested_TemporariesFlattened, serial, mlir, stateless",
-        launchingThreads,
-        ::tarch::accelerator::Device::HostDevice,
-        localPatches
-    );
-    """
-    function_calls += f"""
-    assessKernel(wrapMLIRFlattenedHostKernel<
-        mlir::flattened::{solver_name}_timeStepWithRusanovStateless
-        >,
-        "host, AoSFlattened, serial, mlir, stateless",
-        launchingThreads,
-        ::tarch::accelerator::Device::HostDevice,
-        localPatches
-    );
-    """
+    if args.cpp == True or args.mlir == False:
+        function_calls += f"""
+        assessKernel(wrapHostKernel<
+            cpp::nested::{solver_name}_timeStepWithRusanovStateless<
+                Abstract{solver_name}
+                >
+            >,
+            "host, AoSNested, serial, cpp, stateless",
+            launchingThreads,
+            ::tarch::accelerator::Device::HostDevice,
+            localPatches
+        );
+        """
+        function_calls += f"""
+        assessKernel(wrapFlattenedHostKernel<
+            cpp::cell_data_flattened_temporaries_nested::{solver_name}_timeStepWithRusanovStateless<
+                Abstract{solver_name}
+                >
+            >,
+            "host, AoS_CellDataFlattened_TemporariesNested, serial, cpp, stateless",
+            launchingThreads,
+            ::tarch::accelerator::Device::HostDevice,
+            localPatches
+        );
+        """
+        function_calls += f"""
+        assessKernel(wrapHostKernel<
+            cpp::cell_data_nested_temporaries_flattened::{solver_name}_timeStepWithRusanovStateless<
+                Abstract{solver_name}
+                >
+            >,
+            "host, AoS_CellDataNested_TemporariesFlattened, serial, cpp, stateless",
+            launchingThreads,
+            ::tarch::accelerator::Device::HostDevice,
+            localPatches
+        );
+        """
+        function_calls += f"""
+        assessKernel(wrapFlattenedHostKernel<
+            cpp::flattened::{solver_name}_timeStepWithRusanovStateless<
+                Abstract{solver_name}
+                >
+            >,
+            "host, AoSFlattened, serial, cpp, stateless",
+            launchingThreads,
+            ::tarch::accelerator::Device::HostDevice,
+            localPatches
+        );
+        """
+    if args.mlir:
+        function_calls += f"""
+        assessKernel(wrapMLIRNestedHostKernel<
+            mlir::nested::{solver_name}_timeStepWithRusanovStateless
+            >,
+            "host, AoSNested, serial, mlir, stateless",
+            launchingThreads,
+            ::tarch::accelerator::Device::HostDevice,
+            localPatches
+        );
+        """
+        function_calls += f"""
+        assessKernel(wrapMLIRFlattenedHostKernel<
+            mlir::cell_data_flattened_temporaries_nested::{solver_name}_timeStepWithRusanovStateless
+            >,
+            "host, AoS_CellDataFlattened_TemporariesNested, serial, mlir, stateless",
+            launchingThreads,
+            ::tarch::accelerator::Device::HostDevice,
+            localPatches
+        );
+        """
+        function_calls += f"""
+        assessKernel(wrapMLIRNestedHostKernel<
+            mlir::cell_data_nested_temporaries_flattened::{solver_name}_timeStepWithRusanovStateless
+            >,
+            "host, AoS_CellDataNested_TemporariesFlattened, serial, mlir, stateless",
+            launchingThreads,
+            ::tarch::accelerator::Device::HostDevice,
+            localPatches
+        );
+        """
+        function_calls += f"""
+        assessKernel(wrapMLIRFlattenedHostKernel<
+            mlir::flattened::{solver_name}_timeStepWithRusanovStateless
+            >,
+            "host, AoSFlattened, serial, mlir, stateless",
+            launchingThreads,
+            ::tarch::accelerator::Device::HostDevice,
+            localPatches
+        );
+        """
     
 
 
@@ -236,19 +250,23 @@ if args.application == "euler":
 
 elif args.application == "ccz4":
     thesolver = exagrype.api.FOCCZ4Solver(solver_name)
+    thesolver.add_pde_term(exagrype.api.initialvalues.gauge_wave())
+
 
 thesolver.numerical_scheme = exahype2.api.fv.RusanovWithExplicitEuler(thesolver, args.patch_size)
 solver_variants = []
 if args.cpu == True or args.gpu == False:
-    solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.CPP, exahype2.api.MemoryLayout.AoS_AllNested, []))
-    solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.CPP, exahype2.api.MemoryLayout.AoS_CellDataFlattened_TemporariesNested, []))
-    solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.CPP, exahype2.api.MemoryLayout.AoS_CellDataNested_TemporariesFlattened, []))
-    solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.CPP, exahype2.api.MemoryLayout.AoS_AllFlattened, []))
+    if args.cpp == True or args.mlir == False:
+        solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.CPP, exahype2.api.MemoryLayout.AoS_AllNested, []))
+        solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.CPP, exahype2.api.MemoryLayout.AoS_CellDataFlattened_TemporariesNested, []))
+        solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.CPP, exahype2.api.MemoryLayout.AoS_CellDataNested_TemporariesFlattened, []))
+        solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.CPP, exahype2.api.MemoryLayout.AoS_AllFlattened, []))
 
-    solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.MLIR, exahype2.api.MemoryLayout.AoS_AllNested, [IncludeMLIRFunctions("euler2d.mlir"), InlineFunctions()]))
-    solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.MLIR, exahype2.api.MemoryLayout.AoS_CellDataFlattened_TemporariesNested, [IncludeMLIRFunctions("euler2d.mlir"), InlineFunctions()]))
-    solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.MLIR, exahype2.api.MemoryLayout.AoS_CellDataNested_TemporariesFlattened, [IncludeMLIRFunctions("euler2d.mlir"), InlineFunctions()]))
-    solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.MLIR, exahype2.api.MemoryLayout.AoS_AllFlattened, [IncludeMLIRFunctions("euler2d.mlir"), InlineFunctions()]))
+    if args.mlir:
+        solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.MLIR, exahype2.api.MemoryLayout.AoS_AllNested, [IncludeMLIRFunctions("euler2d.mlir"), InlineFunctions()]))
+        solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.MLIR, exahype2.api.MemoryLayout.AoS_CellDataFlattened_TemporariesNested, [IncludeMLIRFunctions("euler2d.mlir"), InlineFunctions()]))
+        solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.MLIR, exahype2.api.MemoryLayout.AoS_CellDataNested_TemporariesFlattened, [IncludeMLIRFunctions("euler2d.mlir"), InlineFunctions()]))
+        solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.MLIR, exahype2.api.MemoryLayout.AoS_AllFlattened, [IncludeMLIRFunctions("euler2d.mlir"), InlineFunctions()]))
 if args.gpu == True:
     solver_variants.append((exahype2.api.Target.Accelerator, True, exahype2.api.OutputLanguage.CPP, exahype2.api.MemoryLayout.AoS_AllFlattened, []))
     #solver_variants.append((exahype2.api.Target.Accelerator, True, exahype2.api.OutputLanguage.MLIR, exahype2.api.MemoryLayout.AoS_AllFlattened, [IncludeMLIRFunctions("euler2d.mlir"), InlineFunctions()]))

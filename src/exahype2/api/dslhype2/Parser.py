@@ -63,8 +63,12 @@ class Parser:
         if not (isinstance(source, AST.Element) or isinstance(source, AST.External) or isinstance(source, AST.FunctionCallStatement)):
             raise Exception(f"DataBlock source is not a supported: {type(source)}")
         
-        if isinstance(source, AST.FunctionCallStatement) and source.name.id in self.POSITION_DEPENDENT_TERMS:
-            self._hand_over_volume_data(source, iteration_range)
+        if isinstance(source, AST.FunctionCallStatement):
+            for argument in source.arguments:
+                # A face centre can be on either side of a volume, so using the unmodified index is not enough
+                if isinstance(argument, AST.FunctionCallExpression) and argument.name.id == "getCentreOfFaceWithinPatch":
+                    offsets = [interval[0] for interval in iteration_range[1:-1]]
+                    argument.arguments[-1] = AST.IndexVector(self.dimensions, offsets)
 
         if isinstance(source, AST.ExternalStructField):
             flatten_array_representation = source.struct_type.fields[source.field_name].flatten
@@ -72,42 +76,6 @@ class Parser:
             flatten_array_representation = AST.TArray.flatten_temporaries
 
         return AST.DataBlock(iteration_range, source, flatten=flatten_array_representation)
-
-    ## PDE terms which receive a position x, and which the kernels evaluate per
-    # entry of a block (@ref _hand_over_volume_data())
-    POSITION_DEPENDENT_TERMS = ["volumetricSource", "flux", "maxEigenvalue", "nonconservativeProduct"]
-
-    def _hand_over_volume_data(self, call: AST.FunctionCallStatement, iteration_range: list) -> None:
-        """!
-
-        Replace the centre and size of the patch, which the kernels hold in x
-        and h, by the data of the volumes a PDE term is evaluated for
-
-        The nonconservative product gets the size of a volume instead of the
-        size of the patch. All terms get the position where they are
-        evaluated.
-
-        The iteration range of the block starts at the first volume that the
-        term is evaluated for, which might be a volume of the halo, while the
-        loops start from 0. The term gets the centre of the volume. This
-        generator only creates Finite Volume kernels. These evaluate the
-        nonconservative product on the faces: Entry i along the normal is the
-        face left of volume i of the range, and the term gets the centre of
-        this face (::exahype2::fv::getCentreOfFaceWithinPatch()), as in
-        @ref exahype2.api.dslhype.
-
-        """
-        offsets = [interval[0] for interval in iteration_range[1:-1]]
-        for i, argument in enumerate(call.arguments):
-            if call.name.id == "nonconservativeProduct" and isinstance(argument, AST.Variable) and argument.get_name().id == "h":
-                size = [self._parse_expression(ast.Name(id=name)) for name in ["h", "NV"]]
-                call.arguments[i] = self._create_volume_size(size)
-            if isinstance(argument, AST.Variable) and argument.get_name().id == "x":
-                centre = [self._parse_expression(ast.Name(id=name)) for name in ["x", "h", "NV"]]
-                if call.name.id == "nonconservativeProduct":
-                    call.arguments[i] = self._create_centre_of_face_within_patch(centre, call.arguments[-1], offsets)
-                else:
-                    call.arguments[i] = self._create_volume_centre(centre, offsets)
 
     def _create_volume_size(self, arguments: list[AST.Expression]) -> AST.FunctionCallExpression:
         """!
@@ -125,24 +93,21 @@ class Parser:
             })
         ))
 
-    def _create_centre_of_face_within_patch(self, arguments: list[AST.Expression], normal: AST.Integer, offsets: list) -> AST.FunctionCallExpression:
+    def _create_centre_of_face_within_patch(self, arguments: list[AST.Expression], offsets: list | None = None) -> AST.FunctionCallExpression:
         """!
 
         Create the call of ::exahype2::fv::getCentreOfFaceWithinPatch()
 
         @param arguments: [AST.Expression]
-          Centre of the patch, size of the patch and number of volumes per
-          patch axis.
-
-        @param normal: AST.Integer
-          Normal of the face.
+          Centre of the patch, size of the patch, number of volumes per
+          patch axis and the face normal.
 
         @param offsets: [AST.Element]
           Added per axis to the index of the entry which is currently
           processed, which yields the index of the volume right of the face.
 
         """
-        arguments = arguments + [normal, AST.IndexVector(self.dimensions, offsets)]
+        arguments = arguments + [AST.IndexVector(self.dimensions, offsets)]
         return AST.FunctionCallExpression(AST.Name("::exahype2::fv::getCentreOfFaceWithinPatch"), AST.TVector(AST.TFloat(), self.dimensions), arguments, AST.TFunction(f"std::function<tarch::la::Vector<Dimensions,double>(const tarch::la::Vector<{self.dimensions},double>&, const tarch::la::Vector<{self.dimensions},double>&, int, int, const tarch::la::Vector<{self.dimensions},int>&)",
             OrderedDict({
                 AST.Name("x"): AST.TVector(AST.TFloat(), self.dimensions),
@@ -219,6 +184,16 @@ class Parser:
                     raise Exception("getVolumeCentre expects 3 arguments")
                 arguments = [self._parse_expression(argument) for argument in call.args]
                 return self._create_volume_centre(arguments)
+            case "getCentreOfFaceWithinPatch":
+                if len(call.args) != 4:
+                    raise Exception("getCentreOfFaceWithinPatch expects 4 arguments")
+                arguments = [self._parse_expression(argument) for argument in call.args]
+                return self._create_centre_of_face_within_patch(arguments)
+            case "getVolumeSize":
+                if len(call.args) != 2:
+                    raise Exception("getVolumeSize expects 4 arguments")
+                arguments = [self._parse_expression(argument) for argument in call.args]
+                return self._create_volume_size(arguments)
             case _:
                 if AST.Name(call.func.id) in AST.Variable.symbol_map:
                     assert(isinstance(AST.Variable.symbol_map[AST.Name(call.func.id)].get_type(), AST.TDataBlock))
