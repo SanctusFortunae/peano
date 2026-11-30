@@ -389,12 +389,23 @@ class FunctionCallExpression(Expression):
         return printer.print_function_call_expression(self, indent_level)
 
 class IndexVector(Expression):
-    def __init__(self, dimensions: int):
+    def __init__(self, dimensions: int, offsets: list[Element] | None = None):
+        """!
+
+        @param offsets: [Element] or None
+          Added to the indices per axis, e.g. the first volume of an
+          iteration range whose loops start from 0.
+
+        """
         self.dimensions = dimensions
+        self.offsets = offsets
 
     # An Index returns a Vector<int, Dimensions> representing the index of the current position being considered
     def index_at(self, indices: Sequence[Element], get_address = False):
-        return Vector(indices[0:self.dimensions], TInteger())
+        result = list(indices[0:self.dimensions])
+        if self.offsets is not None:
+            result = [index + offset for index, offset in zip(result, self.offsets)]
+        return Vector(result, TInteger())
 
     def get_type(self) -> Type:
         return TVector(TInteger(), self.dimensions)

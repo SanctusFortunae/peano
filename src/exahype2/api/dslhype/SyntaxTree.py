@@ -4353,6 +4353,11 @@ class DataBlockConstructionFromDotProduct:
 {self._dataBlock.print_tree(indent_level + 1)}"""
 
 
+## PDE terms which receive a position x, and which the kernels evaluate per entry
+# of a block (@ref DataBlockConstructionFromFunction._volume_centre())
+POSITION_DEPENDENT_TERMS = ["volumetricSource", "flux", "maxEigenvalue", "nonconservativeProduct"]
+
+
 class DataBlockConstructionFromFunction(Statement):
     def __init__(self, name: Name, dataBlock: DataBlock):
         super().__init__()
@@ -4394,24 +4399,10 @@ class DataBlockConstructionFromFunction(Statement):
                 functionCall.add_argument(Reference(self._dataBlock._internal._arguments[0].multidimensional_index(index, 1)))
 
             for argument in self._dataBlock._internal._arguments[1:]:
-                if self._dataBlock._internal.id == "volumetricSource" and getattr(argument, "id", None) == "x" and "h" in Name.variables:
-                    # The source term is position-dependent, i.e. it has to see the centre of
-                    # the volume it is evaluated for, not the centre of the patch. index holds
-                    # the loop variables of the spatial axes (x first) followed by the one over
-                    # the patches. The loops start from 0, while the iteration range starts at
-                    # the first volume that the source term is evaluated for.
-                    spatial_dimensions = len(self._dataBlock._iteration_range) - 2
-                    # The kernels name the number of volumes per patch axis differently: NV (Finite Volumes) or NC (Finite Differences)
-                    volumes_per_axis = "NV" if "NV" in Name.variables else "NC"
-                    volume_index = ", ".join(
-                        f"({index[d].print_cpp()} + {self._dataBlock._iteration_range[d + 1][0].print_cpp()})"
-                        for d in range(spatial_dimensions)
-                    )
-                    functionCall.add_argument(String(
-                        f"::exahype2::fv::getVolumeCentre({argument.multidimensional_index(index, 1).print_cpp()}, "
-                        f"{Name.variables['h'].multidimensional_index(index, 1).print_cpp()}, {volumes_per_axis}, "
-                        f"tarch::la::Vector<{spatial_dimensions},int>({{{volume_index}}}))"
-                    ))
+                if self._dataBlock._internal.id in POSITION_DEPENDENT_TERMS and getattr(argument, "id", None) == "x":
+                    functionCall.add_argument(self._volume_centre(argument, index))
+                elif self._dataBlock._internal.id == "nonconservativeProduct" and getattr(argument, "id", None) == "h":
+                    functionCall.add_argument(self._volume_size(argument, index))
                 elif type(argument.get_type()) is TDataBlock:
                     offset = [i[0] for i in Name.variables[argument.id]._iteration_range[1:]]
                     if len(Name.variables[argument.id]._iteration_range) == 1 or Name.variables[argument.id]._iteration_range[0][1] == Integer(1):
@@ -4479,6 +4470,66 @@ class DataBlockConstructionFromFunction(Statement):
         return ' ' * indent_level * Node.spaces_per_tab + f"""DataBlockConstructionFromFunction:
 {self._name.print_tree(indent_level + 1)}
 {self._dataBlock.print_tree(indent_level + 1)}"""
+
+    def _volume_size(self, argument, index):
+        """!
+
+        C++ expression for the size a PDE term has to receive
+
+        The kernels hold the size of the patch in h. The nonconservative
+        product gets the size of a volume (Finite Volumes) or the spacing of
+        the grid cells (Finite Differences) instead.
+
+        """
+        return String(
+            f"::exahype2::fv::getVolumeSize({argument.multidimensional_index(index, 1).print_cpp()}, "
+            f"{self._volumes_per_axis()})"
+        )
+
+    def _volumes_per_axis(self):
+        """! The kernels name the number of volumes per patch axis differently: NV (Finite Volumes) or NC (Finite Differences)"""
+        return "NV" if "NV" in Name.variables else "NC"
+
+    def _volume_centre(self, argument, index):
+        """!
+
+        C++ expression for the position a PDE term has to receive
+
+        The kernels hold the centre of the patch in x, but they evaluate the
+        terms per entry of a block. The term hence gets the position where the
+        current entry is evaluated: the centre of the volume (Finite Volumes)
+        or grid cell (Finite Differences) which the entry belongs to. index
+        holds the loop variables of the spatial axes (x first) followed by the
+        one over the patches. The loops start from 0, while the iteration range
+        of the block starts at the first volume that the term is evaluated
+        for, which might be a volume of the halo.
+
+        The Finite Volumes evaluate the nonconservative product on the faces,
+        from the average and the jump of the two adjacent volumes. The term
+        gets the centre of the face, i.e. the centre of the volume left of it
+        plus half a volume size along the normal. Entry i along the normal is
+        the face left of volume i of the range
+        (::exahype2::fv::getCentreOfFaceWithinPatch()). The Finite Differences
+        evaluate the product within the grid cells, like all other terms.
+
+        """
+        assert "h" in Name.variables, "A kernel which evaluates a PDE term at a position has to declare the patch size h"
+        spatial_dimensions = len(self._dataBlock._iteration_range) - 2
+        volumes_per_axis = self._volumes_per_axis()
+        offsets = [self._dataBlock._iteration_range[d + 1][0].print_cpp() for d in range(spatial_dimensions)]
+        volume_index = ", ".join(
+            f"({index[d].print_cpp()} + {offsets[d]})" for d in range(spatial_dimensions)
+        )
+        patch = (
+            f"{argument.multidimensional_index(index, 1).print_cpp()}, "
+            f"{Name.variables['h'].multidimensional_index(index, 1).print_cpp()}, {volumes_per_axis}"
+        )
+        volume = f"tarch::la::Vector<{spatial_dimensions},int>({{{volume_index}}})"
+        if self._dataBlock._internal.id == "nonconservativeProduct" and volumes_per_axis == "NV":
+            normal = int(self._dataBlock._internal._arguments[-1].print_cpp())
+            return String(f"::exahype2::fv::getCentreOfFaceWithinPatch({patch}, {normal}, {volume})")
+        return String(f"::exahype2::fv::getVolumeCentre({patch}, {volume})")
+
 
 class Assignment(Statement):
     def __init__(self, lhs: Expression, rhs: Expression):

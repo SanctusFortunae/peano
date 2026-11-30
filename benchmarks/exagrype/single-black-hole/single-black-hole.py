@@ -100,6 +100,13 @@ Variants = {
     ),
 }
 
+## Load balancings which decide at runtime. Without load balancing (none) or
+## with the hardcoded one, there is no entry here.
+RuntimeLoadBalancings = {
+    "spread-out": "toolbox::loadbalancing::strategies::SpreadOut",
+    "spread-out-once-grid-stagnates": "toolbox::loadbalancing::strategies::SpreadOutOnceGridStagnates",
+}
+
 SplitModes = {
     "bottom-up": Hardcoded.BottomUp,
     "top-down": Hardcoded.TopDown,
@@ -217,6 +224,11 @@ def parse_arguments():
         help="Time stamp of the first checkpoint and of the first snapshot.",
     )
     time.add_argument(
+        "--plot-along-x-axis",
+        action="store_true",
+        help="Restrict the visualisation snapshots to the patches along the x-axis, i.e. through the puncture.",
+    )
+    time.add_argument(
         "--checkpoint-precision",
         type=int,
         default=10,
@@ -226,9 +238,9 @@ def parse_arguments():
     balancing = parser.add_argument_group("load balancing")
     balancing.add_argument(
         "--load-balancing",
-        choices=["hardcoded", "spread-out"],
+        choices=["hardcoded", "none"] + list(RuntimeLoadBalancings),
         default="hardcoded",
-        help="hardcoded: decomposition of the regular mesh, computed offline. spread-out: SpreadOutOnceGridStagnates decides at runtime.",
+        help="hardcoded: decomposition of the regular mesh, computed offline. none: a single tree. spread-out and spread-out-once-grid-stagnates: SpreadOut and SpreadOutOnceGridStagnates decide at runtime.",
     )
     balancing.add_argument(
         "--decomposition",
@@ -372,15 +384,19 @@ def create_numerical_scheme(solver, arguments):
             )
         )
     if arguments.plot_interval > 0.0:
-        solver.add_plotter(
-            package.PlotAsVTKFile(
-                solver,
-                first_plot_time_stamp=arguments.first_checkpoint,
-                time_in_between_plots=arguments.plot_interval,
-                plotter_precision=arguments.checkpoint_precision,
-                output_path=arguments.output_directory,
-            )
+        plotter = package.PlotAsVTKFile(
+            solver,
+            first_plot_time_stamp=arguments.first_checkpoint,
+            time_in_between_plots=arguments.plot_interval,
+            plotter_precision=arguments.checkpoint_precision,
+            output_path=arguments.output_directory,
         )
+        solver.add_plotter(plotter)
+        if arguments.plot_along_x_axis:
+            plotter.add_plot_filter(
+                [-arguments.domain_size / 2.0, -0.01, -0.01],
+                [arguments.domain_size, 0.02, 0.02],
+            )
 
 
 def actual_volume_size(arguments):
@@ -428,9 +444,9 @@ def create_load_balancing(arguments):
     do not enter, as the splits fire once the mesh has reached the regular
     mesh and are bottom-up.
     """
-    if arguments.load_balancing == "spread-out":
+    if arguments.load_balancing in RuntimeLoadBalancings:
         return (
-            "toolbox::loadbalancing::strategies::SpreadOutOnceGridStagnates",
+            RuntimeLoadBalancings[arguments.load_balancing],
             "new ::exahype2::LoadBalancingConfiguration()",
         )
 
@@ -509,7 +525,9 @@ def main():
         periodic_BC=[False, False, False],
     )
 
-    project.set_load_balancing(*create_load_balancing(arguments))
+    # Without a load balancing, the domain is never split, i.e. there is one tree
+    if arguments.load_balancing != "none":
+        project.set_load_balancing(*create_load_balancing(arguments))
 
     project.set_Peano4_installation(
         arguments.peano_directory, Variants[arguments.variant]["mode"]
