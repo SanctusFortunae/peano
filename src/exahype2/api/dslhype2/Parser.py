@@ -111,11 +111,22 @@ class Parser:
             # is evaluated per volume, i.e. it has to see the centre of the
             # volume, as in exahype2.api.dslhype. With the centre of the
             # patch, the source is constant within each patch.
-            arguments = [
-                self._create_volume_centre([self._parse_expression(ast.Name(id=name)) for name in ["x", "h", "NV"]])
-                if isinstance(argument, ast.Name) and argument.id == "x" else parsed
-                for argument, parsed in zip(call.args[1:], arguments)
-            ]
+            nc_used = False
+            for argument in self.external_variables.keys():
+                if argument.name.id == "NC":
+                    nc_used = True
+            if nc_used == True:
+                arguments = [
+                    self._create_volume_centre([self._parse_expression(ast.Name(id=name)) for name in ["x", "h", "NC"]])
+                    if isinstance(argument, ast.Name) and argument.id == "x" else parsed
+                    for argument, parsed in zip(call.args[1:], arguments)
+                ]
+            else:
+                arguments = [
+                    self._create_volume_centre([self._parse_expression(ast.Name(id=name)) for name in ["x", "h", "NV"]])
+                    if isinstance(argument, ast.Name) and argument.id == "x" else parsed
+                    for argument, parsed in zip(call.args[1:], arguments)
+                ]
         return AST.FunctionCallStatement(function_name, arguments, self.function_map[function_name], stateless = self.stateless)
 
     def parse_call(self, call: ast.Call) -> AST.Expression | AST.FunctionCallStatement | AST.FunctionCallExpression:
@@ -144,7 +155,8 @@ class Parser:
                     else:
                         return AST.DataBlockBinaryOperation(AST.Operator.MAX, lhs, rhs)
                 raise Exception("Unknown format for max: 1 or 2 arguments expected")
-            case "getVolumeCentre":
+            # In PatchUtils.h getGridCellCentre just calls getVolumeCentre so we treat them identically here
+            case "getVolumeCentre" | "getGridCellCentre":
                 if len(call.args) != 3:
                     raise Exception("getVolumeCentre expects 3 arguments")
                 arguments = [self._parse_expression(argument) for argument in call.args]
@@ -392,8 +404,8 @@ class Parser:
         for argument in function_arguments:
             self.external_type_map[argument.name] = argument.type
             AST.Variable.symbol_map[argument.name] = AST.create_default_expression_from_type(argument.type)
-        
-        source_code = inspect.getsource(function)
+
+        source_code = function if isinstance(function, str) else inspect.getsource(function)
         module = ast.parse(source_code)
         assert (isinstance(module, ast.Module))
         function_definition = module.body[0]

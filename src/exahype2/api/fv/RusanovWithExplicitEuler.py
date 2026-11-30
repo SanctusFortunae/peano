@@ -503,9 +503,6 @@ Patch overlap data
                          peano_project,
                          time_step,
                          add_global_tasks=True):
-        """!
-
-        """
         peano4.api.Logger().log("Create time stepping task graph for Finite Volume scheme over block-structured meshes with Rusanov flux")
 
         self.__add_data_to_repository(peano_project)
