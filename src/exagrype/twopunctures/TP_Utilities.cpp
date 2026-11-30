@@ -149,7 +149,7 @@ void
 free_ivector (int *v, long nl, long nh)
 /* free an int vector allocated with ivector() */
 {
-  free(v+nl);
+  delete[] (v+nl);
 }
 
 /*--------------------------------------------------------------------------*/
@@ -157,7 +157,7 @@ void
 free_dvector (double *v, long nl, long nh)
 /* free an double vector allocated with dvector() */
 {
-  free(v+nl);
+  delete[] (v+nl);
 }
 
 /*--------------------------------------------------------------------------*/
@@ -165,8 +165,8 @@ void
 free_imatrix (int **m, long nrl, long nrh, long ncl, long nch)
 /* free an int matrix allocated by imatrix() */
 {
-  free(m[nrl]+ncl);
-  free(m+nrl);
+  delete[] (m[nrl]+ncl);
+  delete[] (m+nrl);
 }
 
 /*--------------------------------------------------------------------------*/
@@ -174,8 +174,8 @@ void
 free_dmatrix (double **m, long nrl, long nrh, long ncl, long nch)
 /* free a double matrix allocated by dmatrix() */
 {
-  free(m[nrl]+ncl);
-  free(m+nrl);
+  delete[] (m[nrl]+ncl);
+  delete[] (m+nrl);
 }
 
 /*--------------------------------------------------------------------------*/
@@ -184,9 +184,9 @@ free_d3tensor (double ***t, long nrl, long nrh, long ncl, long nch,
 	       long ndl, long ndh)
 /* free a double d3tensor allocated by d3tensor() */
 {
-  free(t[nrl][ncl]+ndl);
-  free(t[nrl]+ncl);
-  free(t+nrl);
+  delete[] (t[nrl][ncl]+ndl);
+  delete[] (t[nrl]+ncl);
+  delete[] (t+nrl);
 }
 
 /*--------------------------------------------------------------------------*/

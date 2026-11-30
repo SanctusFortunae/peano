@@ -1,16 +1,16 @@
 ---
 name: exahype2:integration-test
-description: Re-run the ExaHyPE 2 / ExaGRyPE integration test, i.e. the convergence study of the gauge wave benchmark (benchmarks/exagrype/gauge-wave) over the schemes fv, rk1fd4, rk2fd4, rk3fd4 and rk4fd4 and over several mesh sizes, plus the Euler entropy wave convergence study of the Finite Differences schemes rk1fd4 to rk4fd4 with adaptive time stepping (benchmarks/exahype2/euler/smooth-convergence-test), plus the AMR check of the Euler point source (benchmarks/exahype2/euler/point-source). Use when the user asks to run/re-run the integration test or the gauge wave convergence study, or to check that changes to the numerical schemes, task graph, kernels or code generation have not broken the numerical correctness. All studies run first with a single tree and then with the load balancing SpreadOut, each with all task graph compilers. Runtimes are recorded, but they are not an acceptance criterion (that is the job of exahype2:performance-test).
+description: Re-run the ExaHyPE 2 / ExaGRyPE integration test, i.e. the convergence study of the gauge wave benchmark (benchmarks/exagrype/gauge-wave) over the schemes fv, rk1fd4, rk2fd4, rk3fd4 and rk4fd4 and over several mesh sizes, plus the Euler entropy wave convergence study of the Finite Differences schemes rk1fd4 to rk4fd4 with adaptive time stepping (benchmarks/exahype2/euler/smooth-convergence-test), plus the AMR check of the Euler point source (benchmarks/exahype2/euler/point-source) and the single black hole (benchmarks/exagrype/single-black-hole) with fv and rk4fd4 on zero to three AMR levels. Use when the user asks to run/re-run the integration test or the gauge wave convergence study, or to check that changes to the numerical schemes, task graph, kernels or code generation have not broken the numerical correctness. All studies run first with a single tree and then with the load balancing SpreadOut, each with all task graph compilers. Runtimes are recorded, but they are not an acceptance criterion (that is the job of exahype2:performance-test).
 allowed-tools: [Bash, Read]
 ---
 
 # Integration test: convergence studies
 
-The integration test consists of three parts: the convergence studies of the gauge wave
-(ExaGRyPE, CCZ4) and of the Euler entropy wave (ExaHyPE 2), and the AMR check of the Euler
-point source. Run all three.
+The integration test consists of four parts: the convergence studies of the gauge wave
+(ExaGRyPE, CCZ4) and of the Euler entropy wave (ExaHyPE 2), the AMR check of the Euler
+point source, and the single black hole (ExaGRyPE, CCZ4 with AMR). Run all four.
 
-## Run all three studies
+## Run all four studies
 
 Use the script `tests/integration/run-integration-tests.sh`. Do not write a runner of your
 own. From the repository root, run it in the background on an otherwise idle machine, with
@@ -20,15 +20,16 @@ a work directory outside of the repository:
 tests/integration/run-integration-tests.sh <work directory>
 ```
 
-It sets up `PATH` and `PYTHONPATH`, runs the point source check, the entropy wave and the
-gauge wave one after another, writes `<work directory>/<study>.log` for each, and exits
+It sets up `PATH` and `PYTHONPATH`, runs the point source check, the entropy wave, the
+gauge wave and the single black hole one after another, writes `<work directory>/<study>.log` for each, and exits
 non-zero if any study fails. Its watchdog sends `SIGTERM` to simulations which run longer
 than `RUN_TIMEOUT` seconds (default 900) and notes them in `watchdog.log`; check that file
 before you report. pytest does not collect the script. You still need a built Peano, see
 the prerequisites below. The sections on the individual studies explain how to restrict or
 debug one of them; call its Python script directly for this.
 
-The script uses **short end times**, such that no run takes more than 20 time steps: 0.009
+The script uses **short end times**, such that no run, apart from the ones of the single black
+hole (see its section), takes more than 20 time steps: 0.009
 (point source), 0.00158 (entropy wave, 18/6/2 steps on 243/81/27 grid cells per axis) and
 0.0185 (gauge wave, 18/6/2 steps for the Finite Differences on 81/27/9 volumes per axis,
 fewer for `fv`). Check the step counts in the run logs if you change the time step sizes
@@ -64,7 +65,7 @@ with a table of the verdicts per set and load balancing (`PASSED`, `FAILED: <rea
 As the load balancing `none` runs first, a set which fails there tells you nothing about
 `spread-out`.
 
-All three scripts accept `--end-time`. The expected values and minimum orders below stem
+All four scripts accept `--end-time`. The expected values and minimum orders below stem
 from the default end times. With a different end time, use new work directories, as
 finished runs are reused.
 
@@ -158,7 +159,7 @@ replacement for the `spread-out` runs.
 
 ## Task graph compilers
 
-All three scripts repeat their study with all compilers of the registry in
+All four scripts repeat their study with all compilers of the registry in
 `src/peano4/api/taskgraph/compiler/Compilers.py`, and each compiler has to pass with the
 same criteria. `fusion` is the default of the benchmarks. The `producer-consumer*` compilers
 spawn cell tasks as background tasks (`CellTaskProducerConsumer`); mind that
@@ -195,10 +196,51 @@ the order of any scheme between its two finest meshes falls below `ExpectedOrder
 script, or if any build or run fails (the other runs continue). The results of the last
 reference run are documented in the page on top of `gauge-wave.py`.
 
+## Single black hole
+
+`benchmarks/exagrype/single-black-hole/integration-study.py` generates, builds and runs the
+single black hole with `fv` and `rk4fd4` (no other schemes), all task graph compilers and both
+load balancings, on the regular mesh (AMR 0) and with 1, 2 and 3 AMR levels on top of it,
+i.e. 160 runs. It starts from the build variant `profile` (statistics build, maximum volume size
+1.2), but with a third of its domain (57.33, i.e. the same volume size 1.06 on the regular mesh)
+and a refinement radius of 2, so the runs fit into a workstation. The mesh holds 729 cells with
+AMR 0; counting the cells which the refinement criterion marks predicts 755, 1249 and 5695
+cells with one to three levels (216 volumes each). It needs `--with-gsl` and the `_stats` libraries,
+on top of the prerequisites below.
+
+There is no exact solution. A run fails if it does not build or run, if a time step size is not
+finite, if it uses the wrong number of trees, if its last snapshot is older than the end time,
+if the finest volume size is not the one of its AMR levels, or if its last snapshot differs
+from the reference by more than `--tolerance` (default 1e-8). The reference of a scheme and AMR
+level is the first successful run, i.e. `sequential` with one tree if nothing is restricted. The
+snapshots hold the patches along the x-axis only. The study does not check whether AMR improves
+the solution, and the convergence safety guard does not apply to it. A set is one compiler with
+one scheme.
+
+As of 2026-11-29, the study has been configured only: all 160 setups generate, but the
+simulations have never been run. The end time (0.3), the tolerance, the memory footprint and the
+runtimes are untested.
+
+If it fails:
+
+- "finest volume size ... instead of ..." with `rk4fd4`: it starts on the regular mesh and
+  refines while it time steps, i.e. the end time might be too short.
+- Only the runs with `spread-out` differ from the reference: the domain decomposition, or the
+  time step in which the mesh is refined, differs. Compare the logs.
+- All compilers but `sequential` differ: check the `sequential` run, as it is the reference.
+
+```sh
+python3 benchmarks/exagrype/single-black-hole/integration-study.py --work-directory <work4>
+```
+
+`--schemes`, `--compilers`, `--amr-levels` and `--load-balancing` restrict the study. Without
+`sequential` and `none`, the reference is another run. Finished runs in the work directory are
+reused; delete `<work4>/<load balancing>/<compiler>/<scheme>/amr-<levels>` to rerun one.
+
 ## Prerequisites
 
 - Peano is configured and built with `--enable-exahype --enable-blockstructured
-  --enable-loadbalancing --enable-exagrype` (release libraries are enough).
+  --enable-loadbalancing --enable-exagrype` (release libraries are enough, apart from the single black hole).
 - The generated code is compiled with the Intel compiler:
   `export PATH=/opt/intel/oneapi/compiler/2024.2/bin:$PATH`.
 - `export PYTHONPATH=<repo>/src`.
