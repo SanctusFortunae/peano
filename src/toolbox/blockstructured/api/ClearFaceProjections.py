@@ -98,7 +98,22 @@ def add_clearing_action_sets(graph: "peano4.api.taskgraph.Graph") -> list:
 
     Every task of the graph which holds a RestrictHangingFaces action set with
     averaging gets one ClearFaceProjections action set per such restriction.
-    Calling the function twice adds nothing.
+    These action sets come first within the task. Calling the function twice
+    adds nothing.
+
+    ## Why the clearing has to come first
+
+    The order of a task's action sets is part of the data dependencies.
+    @ref peano4.api.taskgraph.compiler.TaskGraphAssembly turns the grid events
+    of each action set into tasks of their own, and such a task only waits for
+    the tasks on its faces which belong to the same or to an earlier action set.
+    With the clearing behind the projection, the projection onto a face did not
+    wait for the clearing of this face. With several threads, the clearing at
+    times ran after the projection and wiped it: Halos held zeros instead of
+    the neighbour's data, the solution turned into NaNs at single volumes, and
+    the adaptive mesh differed from run to run. The action set hence also gets
+    the smallest descend_invocation_order of the task's action sets, as the
+    steps sort their action sets by it.
 
     ## Why the clearing is part of the projection task
 
@@ -135,11 +150,21 @@ def add_clearing_action_sets(graph: "peano4.api.taskgraph.Graph") -> list:
             for action_set in task.action_sets
             if isinstance(action_set, RestrictHangingFaces) and action_set.clears_faces
         ]
+        clearings = []
         for restriction in restrictions:
             assert (
                 restriction.patch_overlap in task.face_data_access
             ), f"Task {task.name} restricts {restriction.patch_overlap.name} but does not declare the face data"
-            task.add_action_set(ClearFaceProjections(restriction))
+            clearing = ClearFaceProjections(restriction)
+            clearing.descend_invocation_order = min(
+                action_set.descend_invocation_order for action_set in task.action_sets
+            )
+            task.add_action_set(clearing)
+            clearings.append(clearing)
         if restrictions:
+            # add_action_set() appends, but the clearing has to come first
+            task.action_sets[:] = clearings + [
+                action_set for action_set in task.action_sets if action_set not in clearings
+            ]
             result.append(task)
     return result

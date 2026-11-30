@@ -63,11 +63,12 @@ class Parser:
         if not (isinstance(source, AST.Element) or isinstance(source, AST.External) or isinstance(source, AST.FunctionCallStatement)):
             raise Exception(f"DataBlock source is not a supported: {type(source)}")
         
-        if isinstance(source, AST.FunctionCallStatement) and source.name.id == "volumetricSource":
-            # getVolumeCentre() receives the loop counters, which start from 0
-            for interval in iteration_range[1:-1]:
-                if not (isinstance(interval[0], AST.Integer) and interval[0].value == 0):
-                    raise Exception("The volumetric source can only be evaluated for blocks which start with the first volume of a patch")
+        if isinstance(source, AST.FunctionCallStatement):
+            for argument in source.arguments:
+                # A face centre can be on either side of a volume, so using the unmodified index is not enough
+                if isinstance(argument, AST.FunctionCallExpression) and argument.name.id == "getCentreOfFaceWithinPatch":
+                    offsets = [interval[0] for interval in iteration_range[1:-1]]
+                    argument.arguments[-1] = AST.IndexVector(self.dimensions, offsets)
 
         if isinstance(source, AST.ExternalStructField):
             flatten_array_representation = source.struct_type.fields[source.field_name].flatten
@@ -76,7 +77,48 @@ class Parser:
 
         return AST.DataBlock(iteration_range, source, flatten=flatten_array_representation)
 
-    def _create_volume_centre(self, arguments: list[AST.Expression]) -> AST.FunctionCallExpression:
+    def _create_volume_size(self, arguments: list[AST.Expression]) -> AST.FunctionCallExpression:
+        """!
+
+        Create the call of ::exahype2::fv::getVolumeSize()
+
+        @param arguments: [AST.Expression]
+          Size of the patch and number of volumes per patch axis.
+
+        """
+        return AST.FunctionCallExpression(AST.Name("::exahype2::fv::getVolumeSize"), AST.TVector(AST.TFloat(), self.dimensions), arguments, AST.TFunction(f"std::function<tarch::la::Vector<Dimensions,double>(const tarch::la::Vector<{self.dimensions},double>&, int)",
+            OrderedDict({
+                AST.Name("h"): AST.TVector(AST.TFloat(), self.dimensions),
+                AST.Name("numberOfGridCellsPerPatchPerAxis"): AST.TInteger()
+            })
+        ))
+
+    def _create_centre_of_face_within_patch(self, arguments: list[AST.Expression], offsets: list | None = None) -> AST.FunctionCallExpression:
+        """!
+
+        Create the call of ::exahype2::fv::getCentreOfFaceWithinPatch()
+
+        @param arguments: [AST.Expression]
+          Centre of the patch, size of the patch, number of volumes per
+          patch axis and the face normal.
+
+        @param offsets: [AST.Element]
+          Added per axis to the index of the entry which is currently
+          processed, which yields the index of the volume right of the face.
+
+        """
+        arguments = arguments + [AST.IndexVector(self.dimensions, offsets)]
+        return AST.FunctionCallExpression(AST.Name("::exahype2::fv::getCentreOfFaceWithinPatch"), AST.TVector(AST.TFloat(), self.dimensions), arguments, AST.TFunction(f"std::function<tarch::la::Vector<Dimensions,double>(const tarch::la::Vector<{self.dimensions},double>&, const tarch::la::Vector<{self.dimensions},double>&, int, int, const tarch::la::Vector<{self.dimensions},int>&)",
+            OrderedDict({
+                AST.Name("x"): AST.TVector(AST.TFloat(), self.dimensions),
+                AST.Name("h"): AST.TVector(AST.TFloat(), self.dimensions),
+                AST.Name("numberOfGridCellsPerPatchPerAxis"): AST.TInteger(),
+                AST.Name("normal"): AST.TInteger(),
+                AST.Name("index"): AST.TVector(AST.TInteger(), self.dimensions)
+            })
+        ))
+
+    def _create_volume_centre(self, arguments: list[AST.Expression], offsets: list | None = None) -> AST.FunctionCallExpression:
         """!
 
         Create the call of ::exahype2::fv::getVolumeCentre()
@@ -86,8 +128,11 @@ class Parser:
           patch axis. The call receives the index of the volume which is
           currently processed on top.
 
+        @param offsets: [AST.Element] or None
+          Added to this index per axis.
+
         """
-        arguments = arguments + [AST.IndexVector(self.dimensions)]
+        arguments = arguments + [AST.IndexVector(self.dimensions, offsets)]
         return AST.FunctionCallExpression(AST.Name("::exahype2::fv::getVolumeCentre"), AST.TVector(AST.TFloat(), self.dimensions), arguments, AST.TFunction(f"std::function<tarch::la::Vector<Dimensions,double>(const tarch::la::Vector<{self.dimensions},double>&, const tarch::la::Vector<{self.dimensions},double>&, int, const tarch::la::Vector<{self.dimensions},int>&)", 
             OrderedDict({
                 AST.Name("x"): AST.TVector(AST.TFloat(), self.dimensions),
@@ -106,16 +151,6 @@ class Parser:
         if function_name not in self.function_map:
             raise Exception(f"Function name is not recognised: {function_name.id}")
         arguments = [self._parse_expression(argument) for argument in call.args[1:]]
-        if function_name.id == "volumetricSource":
-            # The kernels hold the centre of the patch in x. The source term
-            # is evaluated per volume, i.e. it has to see the centre of the
-            # volume, as in exahype2.api.dslhype. With the centre of the
-            # patch, the source is constant within each patch.
-            arguments = [
-                self._create_volume_centre([self._parse_expression(ast.Name(id=name)) for name in ["x", "h", "NV"]])
-                if isinstance(argument, ast.Name) and argument.id == "x" else parsed
-                for argument, parsed in zip(call.args[1:], arguments)
-            ]
         return AST.FunctionCallStatement(function_name, arguments, self.function_map[function_name], stateless = self.stateless)
 
     def parse_call(self, call: ast.Call) -> AST.Expression | AST.FunctionCallStatement | AST.FunctionCallExpression:
@@ -149,6 +184,16 @@ class Parser:
                     raise Exception("getVolumeCentre expects 3 arguments")
                 arguments = [self._parse_expression(argument) for argument in call.args]
                 return self._create_volume_centre(arguments)
+            case "getCentreOfFaceWithinPatch":
+                if len(call.args) != 4:
+                    raise Exception("getCentreOfFaceWithinPatch expects 4 arguments")
+                arguments = [self._parse_expression(argument) for argument in call.args]
+                return self._create_centre_of_face_within_patch(arguments)
+            case "getVolumeSize":
+                if len(call.args) != 2:
+                    raise Exception("getVolumeSize expects 4 arguments")
+                arguments = [self._parse_expression(argument) for argument in call.args]
+                return self._create_volume_size(arguments)
             case _:
                 if AST.Name(call.func.id) in AST.Variable.symbol_map:
                     assert(isinstance(AST.Variable.symbol_map[AST.Name(call.func.id)].get_type(), AST.TDataBlock))
