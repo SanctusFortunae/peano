@@ -272,7 +272,7 @@ project.set_global_simulation_parameters(
 )
 
 
-project.set_Peano4_installation("../../../../../", build_mode)
+project.set_Peano4_installation("../../../../", build_mode)
 peano4_project = project.generate_Peano4_project(verbosity=verbosity)
 
 peano4_project.constants.export_constexpr_with_type("Accuracy", str(args.accuracy), "double")
