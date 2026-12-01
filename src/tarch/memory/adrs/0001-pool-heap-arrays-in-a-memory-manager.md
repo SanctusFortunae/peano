@@ -95,6 +95,15 @@ single black hole, we moved the temporaries of the generated kernels to the pool
   takes 0.3 of 10.7 additional CPU seconds. The memory-intensive functions wait
   longer for main memory: `Native` moves some 147 instead of 115 GB (VTune). That
   recycled blocks are still cached is our explanation, but we have not proven it.
+- The decision above does not remove this gap. With the data management on the
+  pool and the original kernels (`6ebf70b76` merged with `6420c50ae` of that
+  branch), the setup takes 0.572 s per time step, against 0.573 s for the earlier
+  program with `new[]` and 0.462 s for the one with pooled temporaries (5
+  interleaved runs each). Its solution is bit-identical to the former.
+- Re-applying `7a8904a7f` does not pool the temporaries anymore: it calls
+  `tarch::allocateMemory()` without a mode, which now means the system. A generator
+  has to pass `AllocationMode::Recycle` to allocate and to free. This has not been
+  built or timed.
 - With 8 trees, the other session has measured that short tasks are 3 to 6 times
   slower with pooled temporaries, mainly due to the pool's lock, although the whole
   time step remained faster. We have not reproduced this.
