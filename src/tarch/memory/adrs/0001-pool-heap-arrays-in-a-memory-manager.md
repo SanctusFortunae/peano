@@ -74,7 +74,19 @@ setup code. Accelerator kernels keep their allocation.
 
 - Everything which stems from `tarch::allocateMemory()` has to be released through
   `tarch::freeMemory()`, and vice versa. `std::free()` or `delete[]` on such data
-  corrupts the heap. The manager reports pointers which it does not know.
+  corrupts the heap. The manager reports pointers which it does not know as an error,
+  which terminates the code, also in release builds.
+- Before the pool, `tarch::freeMemory()` was `std::free()` and accepted data from
+  `new[]`. The second-order interpolation of `toolbox::blockstructured` relied on
+  this: it handed `new double[]` data to a `tarch::la::DynamicMatrix` which releases
+  it through `tarch::freeMemory()`. The unit tests found it. A comparison of
+  allocations and frees file by file does not find such a transfer of ownership.
+  There may be further ones in code which no test runs.
+- With pooled kernel temporaries, the compiler contracts the floating-point
+  operations of a kernel differently (inferred): the final snapshot of the single black
+  hole changes by at most 7e-18 relative to max(1, value). With
+  `-ffp-model=precise -ffp-contract=off`, it is bit-identical. The pool without the
+  kernel change reproduces the previous results bit by bit.
 - The manager does not return memory before someone calls `clear()`. Its footprint is
   the sum, over all sizes, of the maximum number of blocks of that size which have
   been in use at the same time. A code whose phases use different sizes holds the

@@ -343,7 +343,7 @@ void deleteParticles(int numberOfParticles) {
   }
 
   delete[] workItemParticleSet;
-  delete[] scatteredWorkItems;
+  tarch::freeMemory(scatteredWorkItems, tarch::MemoryLocation::Heap);
   delete[] scatteredWorkItemParticleSet;
 }
 

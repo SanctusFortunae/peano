@@ -111,7 +111,10 @@ class tarch::memory::MemoryManager {
 
     /**
      * Grab a page of a given size, i.e. recycle a free one or invoke
-     * acquirePage(), and bookmark it as used.
+     * acquirePage(), and bookmark it as used. If a new page has the address
+     * of one which we consider to be in use, someone has released the latter
+     * without free(). We report this, as the manager would otherwise file the
+     * page under a wrong size later on.
      */
     void* grabPage(std::size_t size, DeviceKey device);
 

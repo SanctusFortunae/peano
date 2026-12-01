@@ -46,8 +46,14 @@ void* tarch::memory::MemoryManager::grabPage(std::size_t size, DeviceKey device)
     freePages.pop_back();
   }
 
-  assertion(deviceMemory.usedPages.count(result) == 0);
-  deviceMemory.usedPages.emplace(result, size);
+  const bool isNewEntry = deviceMemory.usedPages.emplace(result, size).second;
+  if (not isNewEntry) {
+    logError(
+      "grabPage()",
+      "got pointer " << result << " on device " << device << " which is already in use. Has it been released through std::free() or delete[]?"
+    );
+    assertion2(false, result, device);
+  }
 
   _usedMemory += size;
   _maxUsedMemory = std::max(_maxUsedMemory, _usedMemory);
