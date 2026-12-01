@@ -1,6 +1,7 @@
 #include "tarch/accelerator/accelerator.h"
 
 #include "tarch/Assertions.h"
+#include "tarch/memory/MemoryManager.h"
 
 #if defined(GPUOffloadingOMP)
 
@@ -15,10 +16,7 @@ void* tarch::internal::allocateRawData(
   switch (location) {
   case MemoryLocation::Heap:
   case MemoryLocation::ManagedSharedAcceleratorDeviceMemory:
-    data = std::aligned_alloc(
-      AlignmentOnHeap,
-      padSizeToAlignment(size, AlignmentOnHeap)
-    );
+    data = tarch::memory::MemoryManager::getInstance().allocateRawData(size, accelerator::Device::HostDevice);
     break;
   }
 
@@ -35,7 +33,7 @@ void tarch::freeMemory(
   case MemoryLocation::Heap:
   case MemoryLocation::ManagedSharedAcceleratorDeviceMemory:
     if (data != nullptr) {
-      std::free(data);
+      tarch::memory::MemoryManager::getInstance().free(data, accelerator::Device::HostDevice);
       data = nullptr;
     }
     break;

@@ -1,6 +1,7 @@
 #include "accelerator.h"
 
 #include "tarch/Assertions.h"
+#include "tarch/memory/MemoryManager.h"
 
 #include <cstring>
 
@@ -18,19 +19,11 @@ std::string tarch::toString(MemoryLocation value) {
 
 void* tarch::internal::allocateRawData(std::size_t size, [[maybe_unused]] MemoryLocation location, int) {
   assertion2(size > 0, size, toString(location));
-  // Aligned alloc requires size to be a multiple of the alignment
-  void* data = std::aligned_alloc(
-    AlignmentOnHeap,
-    padSizeToAlignment(size, AlignmentOnHeap)
-  );
-  assertion(data);
-  return data;
+  return tarch::memory::MemoryManager::getInstance().allocateRawData(size, accelerator::Device::HostDevice);
 }
 
 void tarch::freeMemory(void* data, MemoryLocation, int) {
-  if (data!=nullptr) {
-    std::free(data);
-  }
+  tarch::memory::MemoryManager::getInstance().free(data, accelerator::Device::HostDevice);
 }
 
 void tarch::gpuAbort() { std::abort(); }

@@ -1,0 +1,194 @@
+#include "tarch/memory/tests/MemoryManagerTest.h"
+
+#include "tarch/accelerator/accelerator.h"
+#include "tarch/memory/MemoryManager.h"
+#include "tarch/multicore/multicore.h"
+
+#include <cstdint>
+#include <thread>
+#include <vector>
+
+namespace {
+  class CountingMemoryManager: public tarch::memory::MemoryManager {
+    private:
+      int& _acquiredPages;
+      int& _releasedPages;
+
+    protected:
+      void* acquirePage(std::size_t size, DeviceKey device) override {
+        _acquiredPages++;
+        return tarch::memory::MemoryManager::acquirePage(size, device);
+      }
+
+      void releasePage(void* page, std::size_t size, DeviceKey device) override {
+        _releasedPages++;
+        tarch::memory::MemoryManager::releasePage(page, size, device);
+      }
+
+    public:
+      CountingMemoryManager(int& acquiredPages, int& releasedPages):
+        _acquiredPages(acquiredPages),
+        _releasedPages(releasedPages) {}
+
+      ~CountingMemoryManager() override { clear(); }
+  };
+} // namespace
+
+tarch::memory::tests::MemoryManagerTest::MemoryManagerTest():
+  TestCase("tarch::memory::MemoryManagerTest") {}
+
+void tarch::memory::tests::MemoryManagerTest::run() {
+  testMethod(testRecyclePages);
+  testMethod(testAlignmentAndPadding);
+  testMethod(testSeparateDevices);
+  testMethod(testClearKeepsUsedPages);
+  testMethod(testDestructorOfSubclass);
+  testMethod(testConcurrentUse);
+  testMethod(testCentralAllocationRoutines);
+}
+
+void tarch::memory::tests::MemoryManagerTest::testRecyclePages() {
+  int                   acquired = 0;
+  int                   released = 0;
+  CountingMemoryManager manager(acquired, released);
+
+  double* first = manager.allocate<double>(1000, 0);
+  manager.free(first, 0);
+  double* second = manager.allocate<double>(1000, 0);
+
+  validate(first == second);
+  validateEquals(acquired, 1);
+  validateEquals(released, 0);
+
+  double* third = manager.allocate<double>(1000, 0);
+  validate(third != second);
+  validateEquals(acquired, 2);
+
+  manager.free(second, 0);
+  manager.free(third, 0);
+  manager.free(nullptr, 0);
+  validateEquals(manager.getUsedMemory(), static_cast<std::size_t>(0));
+}
+
+void tarch::memory::tests::MemoryManagerTest::testAlignmentAndPadding() {
+  int                   acquired = 0;
+  int                   released = 0;
+  CountingMemoryManager manager(acquired, released);
+
+  void* data = manager.allocateRawData(1, 0);
+  validate(reinterpret_cast<std::uintptr_t>(data) % AlignmentOnHeap == 0);
+  validateEquals(manager.getUsedMemory(), static_cast<std::size_t>(AlignmentOnHeap));
+  manager.free(data, 0);
+
+  // Same size after padding, i.e. the page is recycled
+  void* again = manager.allocateRawData(AlignmentOnHeap, 0);
+  validate(again == data);
+  validateEquals(acquired, 1);
+  manager.free(again, 0);
+}
+
+void tarch::memory::tests::MemoryManagerTest::testSeparateDevices() {
+  int                   acquired = 0;
+  int                   released = 0;
+  CountingMemoryManager manager(acquired, released);
+
+  void* onFirstDevice = manager.allocateRawData(128, 0);
+  manager.free(onFirstDevice, 0);
+  void* onSecondDevice = manager.allocateRawData(128, 1);
+
+  validate(onSecondDevice != onFirstDevice);
+  validateEquals(acquired, 2);
+  manager.free(onSecondDevice, 1);
+}
+
+void tarch::memory::tests::MemoryManagerTest::testClearKeepsUsedPages() {
+  int                   acquired = 0;
+  int                   released = 0;
+  CountingMemoryManager manager(acquired, released);
+
+  double* used   = manager.allocate<double>(64, 0);
+  double* unused = manager.allocate<double>(64, 0);
+  manager.free(unused, 0);
+
+  manager.clear();
+  validateEquals(released, 1);
+  validateEquals(manager.getAllocatedMemory(), manager.getUsedMemory());
+
+  used[63] = 1.0;
+  manager.free(used, 0);
+  manager.clear();
+  manager.clear();
+  validateEquals(released, 2);
+  validateEquals(manager.getAllocatedMemory(), static_cast<std::size_t>(0));
+}
+
+void tarch::memory::tests::MemoryManagerTest::testDestructorOfSubclass() {
+  int acquired = 0;
+  int released = 0;
+  {
+    CountingMemoryManager manager(acquired, released);
+    manager.free(manager.allocate<int>(10, 0), 0);
+  }
+  validateEquals(acquired, 1);
+  validateEquals(released, 1);
+}
+
+void tarch::memory::tests::MemoryManagerTest::testConcurrentUse() {
+  int                   acquired = 0;
+  int                   released = 0;
+  CountingMemoryManager manager(acquired, released);
+
+  constexpr int NumberOfThreads = 4;
+  constexpr int NumberOfPages   = 500;
+
+  std::vector<std::vector<int*>> pages(NumberOfThreads, std::vector<int*>(NumberOfPages));
+
+  auto allocate = [&](int thread) {
+    for (int i = 0; i < NumberOfPages; i++) {
+      pages[thread][i]    = manager.allocate<int>(16 + (i % 3) * 64, 0);
+      pages[thread][i][0] = thread * NumberOfPages + i;
+    }
+  };
+
+  std::vector<std::thread> threads;
+  for (int thread = 0; thread < NumberOfThreads; thread++) {
+    threads.emplace_back(allocate, thread);
+  }
+  for (auto& thread : threads) {
+    thread.join();
+  }
+
+  // No two threads have been handed the same page
+  bool contentIsUnique = true;
+  for (int thread = 0; thread < NumberOfThreads; thread++) {
+    for (int i = 0; i < NumberOfPages; i++) {
+      contentIsUnique &= pages[thread][i][0] == thread * NumberOfPages + i;
+    }
+  }
+  validate(contentIsUnique);
+
+  threads.clear();
+  for (int thread = 0; thread < NumberOfThreads; thread++) {
+    threads.emplace_back([&, thread]() {
+      for (int* page : pages[(thread + 1) % NumberOfThreads]) {
+        manager.free(page, 0);
+      }
+    });
+  }
+  for (auto& thread : threads) {
+    thread.join();
+  }
+
+  validateEquals(manager.getUsedMemory(), static_cast<std::size_t>(0));
+  validateEquals(acquired, NumberOfThreads * NumberOfPages);
+}
+
+void tarch::memory::tests::MemoryManagerTest::testCentralAllocationRoutines() {
+  const std::size_t usedBefore = tarch::memory::MemoryManager::getInstance().getUsedMemory();
+
+  double* data = tarch::allocateMemory<double>(123, tarch::MemoryLocation::Heap);
+  validate(tarch::memory::MemoryManager::getInstance().getUsedMemory() > usedBefore);
+  tarch::freeMemory(data, tarch::MemoryLocation::Heap);
+  validateEquals(tarch::memory::MemoryManager::getInstance().getUsedMemory(), usedBefore);
+  tarch::freeMemory(nullptr, tarch::MemoryLocation::Heap);
+}

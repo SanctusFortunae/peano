@@ -2,79 +2,37 @@
 
 #if defined(GPUOffloadingSYCL)
 
-#include "tarch/Assertions.h"
-#include "tarch/multicore/Lock.h"
 #include "tarch/accelerator/accelerator.h"
-
-
-tarch::logging::Log  tarch::accelerator::GPUMemoryManager::_log( "tarch::accelerator::GPUMemoryManager" );
-int tarch::accelerator::GPUMemoryManager::_allocatedMemory;
 
 tarch::accelerator::GPUMemoryManager& tarch::accelerator::GPUMemoryManager::getInstance() {
   static tarch::accelerator::GPUMemoryManager singleton;
   return singleton;
 }
 
-void* tarch::accelerator::GPUMemoryManager::allocateRawData( int size, ::sycl::queue& device ) {
-  tarch::multicore::Lock lock(_semaphore);
-
-  // Is device initialised?
-  if ( _deviceMemory.count(&device)==0 ) {
-    _deviceMemory.insert( std::pair<::sycl::queue*, DeviceMemory>(&device,DeviceMemory()) );
-  }
-
-  // Is a free page left? If not, insert one
-  if ( _deviceMemory.at(&device).freePages[size].empty() ) {
-    _deviceMemory.at(&device).freePages[size].push_back(
-      ::sycl::malloc_device<void*>(size, device)
-    );
-  }
-
-  // Grab fitting page
-  void* result = _deviceMemory.at(&device).freePages.at(size).back();
-  _deviceMemory.at(&device).freePages.at(size).pop_back();
-
-  // Memorize page meta data, i.e. size and device
-  assertion( _deviceMemory.at(&device).usedPages.count(result)==0 );
-  _deviceMemory.at(&device).usedPages.insert( std::pair<void*,int>(result,size) );
-
-  // Return result
-  return result;
-}
-
-void tarch::accelerator::GPUMemoryManager::free(void* devicePointer, ::sycl::queue& device) {
-  tarch::multicore::Lock lock(_semaphore);
-
-  assertion( _deviceMemory.count(&device)==1 );
-  assertion( _deviceMemory.at(&device).usedPages.count(devicePointer)==1 );
-
-  int size = _deviceMemory.at(&device).usedPages.at(devicePointer);
-  _deviceMemory.at(&device).usedPages.erase(devicePointer);
-
-  assertion( _deviceMemory.at(&device).freePages.count(size)==1 );
-  _deviceMemory.at(&device).freePages.at(size).push_back( devicePointer );
-}
-
 tarch::accelerator::GPUMemoryManager::~GPUMemoryManager() {
   clear();
 }
 
-void tarch::accelerator::GPUMemoryManager::clear() {
-  tarch::multicore::Lock lock(_semaphore);
+void* tarch::accelerator::GPUMemoryManager::acquirePage( std::size_t size, DeviceKey device ) {
+  return ::sycl::malloc_device(size, *reinterpret_cast<::sycl::queue*>(device));
+}
 
-  for (auto& deviceMemory: _deviceMemory) {
-    ::sycl::queue* device = deviceMemory.first;
-    if ( not deviceMemory.second.usedPages.empty() ) {
-      logError( "clear()", "used pages on device " << device << " are not empty. " << deviceMemory.second.usedPages.size() << " memory blocks still in use" );
-    }
+void tarch::accelerator::GPUMemoryManager::releasePage( void* page, std::size_t, DeviceKey device ) {
+  ::sycl::free(page, *reinterpret_cast<::sycl::queue*>(device));
+}
 
-    for (auto& p: deviceMemory.second.freePages)
-    for (auto& pp: p.second) {
-      ::sycl::free(pp, *device);
-    }
+void* tarch::accelerator::GPUMemoryManager::allocateRawData( std::size_t size, ::sycl::queue& device ) {
+  return grabPage(size, reinterpret_cast<DeviceKey>(&device));
+}
+
+void tarch::accelerator::GPUMemoryManager::free(void* devicePointer, ::sycl::queue& device) {
+  if (devicePointer != nullptr) {
+    returnPage(devicePointer, reinterpret_cast<DeviceKey>(&device));
   }
+}
 
-  _deviceMemory.clear();
+void tarch::accelerator::GPUMemoryManager::copyData(void* destination, void* source, size_t length, ::sycl::queue& destinationDevice, ::sycl::queue&) {
+  destinationDevice.memcpy(destination, source, length).wait();
 }
 
 #endif
