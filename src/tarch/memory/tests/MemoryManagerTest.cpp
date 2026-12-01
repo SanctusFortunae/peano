@@ -10,27 +10,27 @@
 
 namespace {
   class CountingMemoryManager: public tarch::memory::MemoryManager {
-    private:
-      int& _acquiredPages;
-      int& _releasedPages;
+  private:
+    int& _acquiredPages;
+    int& _releasedPages;
 
-    protected:
-      void* acquirePage(std::size_t size, DeviceKey device) override {
-        _acquiredPages++;
-        return tarch::memory::MemoryManager::acquirePage(size, device);
-      }
+  protected:
+    void* acquirePage(std::size_t size, DeviceKey device) override {
+      _acquiredPages++;
+      return tarch::memory::MemoryManager::acquirePage(size, device);
+    }
 
-      void releasePage(void* page, std::size_t size, DeviceKey device) override {
-        _releasedPages++;
-        tarch::memory::MemoryManager::releasePage(page, size, device);
-      }
+    void releasePage(void* page, std::size_t size, DeviceKey device) override {
+      _releasedPages++;
+      tarch::memory::MemoryManager::releasePage(page, size, device);
+    }
 
-    public:
-      CountingMemoryManager(int& acquiredPages, int& releasedPages):
-        _acquiredPages(acquiredPages),
-        _releasedPages(releasedPages) {}
+  public:
+    CountingMemoryManager(int& acquiredPages, int& releasedPages):
+      _acquiredPages(acquiredPages),
+      _releasedPages(releasedPages) {}
 
-      ~CountingMemoryManager() override { clear(); }
+    ~CountingMemoryManager() override { clear(); }
   };
 } // namespace
 
@@ -77,10 +77,13 @@ void tarch::memory::tests::MemoryManagerTest::testAlignmentAndPadding() {
 
   void* data = manager.allocateRawData(1, 0);
   validate(reinterpret_cast<std::uintptr_t>(data) % AlignmentOnHeap == 0);
-  validateEquals(manager.getUsedMemory(), static_cast<std::size_t>(AlignmentOnHeap));
+  validateEquals(
+    manager.getUsedMemory(),
+    static_cast<std::size_t>(AlignmentOnHeap)
+  );
   manager.free(data, 0);
 
-  #if PeanoDebug >= 1
+#if PeanoDebug >= 1
   // A recycled page does not hold its old values anymore
   void* poisoned = manager.allocateRawData(1, 0);
   validate(poisoned == data);
@@ -89,7 +92,7 @@ void tarch::memory::tests::MemoryManagerTest::testAlignmentAndPadding() {
   poisoned = manager.allocateRawData(1, 0);
   validate(static_cast<unsigned char*>(poisoned)[0] == 0xFF);
   manager.free(poisoned, 0);
-  #endif
+#endif
 
   // Same size after padding, i.e. the page is recycled
   void* again = manager.allocateRawData(AlignmentOnHeap, 0);
@@ -152,7 +155,8 @@ void tarch::memory::tests::MemoryManagerTest::testConcurrentUse() {
   constexpr int NumberOfThreads = 4;
   constexpr int NumberOfPages   = 500;
 
-  std::vector<std::vector<int*>> pages(NumberOfThreads, std::vector<int*>(NumberOfPages));
+  std::vector<std::vector<int*>>
+    pages(NumberOfThreads, std::vector<int*>(NumberOfPages));
 
   auto allocate = [&](int thread) {
     for (int i = 0; i < NumberOfPages; i++) {
@@ -195,11 +199,20 @@ void tarch::memory::tests::MemoryManagerTest::testConcurrentUse() {
 }
 
 void tarch::memory::tests::MemoryManagerTest::testCentralAllocationRoutines() {
-  const std::size_t usedBefore = tarch::memory::MemoryManager::getInstance().getUsedMemory();
+  const std::size_t usedBefore = tarch::memory::MemoryManager::getInstance()
+                                   .getUsedMemory();
 
-  double* data = tarch::allocateMemory<double>(123, tarch::MemoryLocation::Heap);
-  validate(tarch::memory::MemoryManager::getInstance().getUsedMemory() > usedBefore);
+  double* data = tarch::allocateMemory<double>(
+    123,
+    tarch::MemoryLocation::Heap
+  );
+  validate(
+    tarch::memory::MemoryManager::getInstance().getUsedMemory() > usedBefore
+  );
   tarch::freeMemory(data, tarch::MemoryLocation::Heap);
-  validateEquals(tarch::memory::MemoryManager::getInstance().getUsedMemory(), usedBefore);
+  validateEquals(
+    tarch::memory::MemoryManager::getInstance().getUsedMemory(),
+    usedBefore
+  );
   tarch::freeMemory(nullptr, tarch::MemoryLocation::Heap);
 }

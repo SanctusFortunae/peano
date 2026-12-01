@@ -20,14 +20,30 @@ namespace tarch {
  */
 class tarch::memory::tests::MemoryManagerTest: public tarch::tests::TestCase {
   private:
+    /**
+     * A page which has been freed serves the next request of its size.
+     */
     void testRecyclePages();
 
+    /**
+     * Pages are aligned, and requests whose sizes agree after padding share
+     * pages. In debug builds, a recycled page does not hold its old values.
+     */
     void testAlignmentAndPadding();
 
+    /**
+     * A page of one device never serves a request for another one.
+     */
     void testSeparateDevices();
 
+    /**
+     * clear() releases free pages only, and it can be called repeatedly.
+     */
     void testClearKeepsUsedPages();
 
+    /**
+     * The pages of a subclass are released through the subclass.
+     */
     void testDestructorOfSubclass();
 
     /**
@@ -36,6 +52,9 @@ class tarch::memory::tests::MemoryManagerTest: public tarch::tests::TestCase {
      */
     void testConcurrentUse();
 
+    /**
+     * tarch::allocateMemory() and tarch::freeMemory() use the singleton.
+     */
     void testCentralAllocationRoutines();
 
   public:

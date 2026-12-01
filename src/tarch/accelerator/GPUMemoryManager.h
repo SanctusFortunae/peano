@@ -39,7 +39,8 @@ namespace tarch {
  * signatures fit. With SYCL, devices are queues. The class then adds
  * overloads of the inherited routines which accept a queue.
  */
-class tarch::accelerator::GPUMemoryManager: public tarch::memory::MemoryManager {
+class tarch::accelerator::GPUMemoryManager:
+  public tarch::memory::MemoryManager {
   private:
     GPUMemoryManager() = default;
 
@@ -66,7 +67,13 @@ class tarch::accelerator::GPUMemoryManager: public tarch::memory::MemoryManager 
     void free(void* devicePointer, DeviceType device);
     #endif
 
-    static void copyData(void* destination, void* source, size_t length, DeviceType destinationDevice, DeviceType sourceDevice);
+    static void copyData(
+      void*      destination,
+      void*      source,
+      size_t     length,
+      DeviceType destinationDevice,
+      DeviceType sourceDevice
+    );
 };
 
 #endif

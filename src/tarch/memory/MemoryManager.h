@@ -44,6 +44,34 @@ namespace tarch {
  * Nevertheless, pages of different device numbers are never mixed.
  *
  * All operations are thread-safe.
+ *
+ * The path of an allocation through the manager and its subclass:
+ *
+ * @dot
+ * digraph MemoryManager {
+ *   rankdir=LR;
+ *   node [shape=box, fontsize=10];
+ *   central [label="tarch::allocateMemory()\n(MemoryLocation::Heap)"];
+ *   device  [label="GPUMemoryManager::allocate()"];
+ *   grab    [label="grabPage()"];
+ *   free    [label="free page of\nthis size?"];
+ *   recycle [label="recycle it"];
+ *   acquire [label="acquirePage()"];
+ *   host    [label="std::aligned_alloc()"];
+ *   gpu     [label="omp_target_alloc() or\nsycl::malloc_device()"];
+ *   central -> grab;
+ *   device  -> grab;
+ *   grab    -> free;
+ *   free    -> recycle [label="yes"];
+ *   free    -> acquire [label="no"];
+ *   acquire -> host    [label="MemoryManager"];
+ *   acquire -> gpu     [label="GPUMemoryManager"];
+ * }
+ * @enddot
+ *
+ * free() only moves a page back into the free pages of its size. Why we pool,
+ * what we have measured and which tuning we have tried and rejected is recorded
+ * in the architecture decision records in src/tarch/memory/adrs.
  */
 class tarch::memory::MemoryManager {
   protected:
@@ -145,9 +173,7 @@ class tarch::memory::MemoryManager {
      * @param size Count of block, i.e. number of doubles
      */
     template <class T>
-    T* allocate(std::size_t size, int device) {
-      return reinterpret_cast<T*>(allocateRawData(size * sizeof(T), device));
-    }
+    T* allocate(std::size_t size, int device);
 
     /**
      * Return a pointer to new data of size bytes.
@@ -208,5 +234,13 @@ class tarch::memory::MemoryManager {
 
     std::string toString() const;
 
-    static void copyData(void* destination, void* source, std::size_t length, int destinationDevice, int sourceDevice);
+    static void copyData(
+      void*       destination,
+      void*       source,
+      std::size_t length,
+      int         destinationDevice,
+      int         sourceDevice
+    );
 };
+
+#include "tarch/memory/MemoryManager.cpph"
