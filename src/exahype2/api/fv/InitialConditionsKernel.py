@@ -56,13 +56,7 @@ class InitialConditionsGenerator(Solver.NumericalScheme.NumericalSchemeGenerator
         temporary_output_directory = peano4_project.temporary_directory
 
         required_includes = f"""
-#include "Abstract{self._solver.name}.h"
-#include "repositories/SolverRepository.h"
-#include "exahype2/Solver.h"
-#include "exahype2/CellData.h"
-#include "exahype2/VolumeIndex.h"
 #include "exahype2/fv/PatchUtils.h"
-#include "exahype2/fv/rusanov/Functors.h"
 """
         stateless_kernel_generated=False
         non_stateless_kernel_generated=False

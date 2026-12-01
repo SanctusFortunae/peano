@@ -214,7 +214,8 @@ class Parser:
                     else:
                         return AST.DataBlockBinaryOperation(AST.Operator.MAX, lhs, rhs)
                 raise Exception("Unknown format for max: 1 or 2 arguments expected")
-            case "getVolumeCentre":
+            # In PatchUtils.h getGridCellCentre just calls getVolumeCentre so we treat them identically here
+            case "getVolumeCentre" | "getGridCellCentre":
                 if len(call.args) != 3:
                     raise Exception("getVolumeCentre expects 3 arguments")
                 arguments = [self._parse_expression(argument) for argument in call.args]
@@ -472,8 +473,8 @@ class Parser:
         for argument in function_arguments:
             self.external_type_map[argument.name] = argument.type
             AST.Variable.symbol_map[argument.name] = AST.create_default_expression_from_type(argument.type)
-        
-        source_code = inspect.getsource(function)
+
+        source_code = function if isinstance(function, str) else inspect.getsource(function)
         module = ast.parse(source_code)
         assert (isinstance(module, ast.Module))
         function_definition = module.body[0]
