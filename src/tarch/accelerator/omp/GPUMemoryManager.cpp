@@ -20,6 +20,23 @@ tarch::accelerator::GPUMemoryManager::~GPUMemoryManager() {
   clear();
 }
 
+tarch::accelerator::GPUMemoryManager::DeviceKey
+tarch::accelerator::GPUMemoryManager::toKey(DeviceType device) {
+  return device;
+}
+
+void* tarch::accelerator::GPUMemoryManager::allocateRawData(
+  std::size_t size, DeviceType device, tarch::memory::AllocationMode mode
+) {
+  return allocateOnDevice(size, toKey(device), mode);
+}
+
+void tarch::accelerator::GPUMemoryManager::free(
+  void* devicePointer, DeviceType device, tarch::memory::AllocationMode mode
+) {
+  freeOnDevice(devicePointer, toKey(device), mode);
+}
+
 void* tarch::accelerator::GPUMemoryManager::acquirePage(
   std::size_t size, DeviceKey device
 ) {
@@ -31,7 +48,7 @@ void* tarch::accelerator::GPUMemoryManager::acquirePage(
 }
 
 void tarch::accelerator::GPUMemoryManager::releasePage(
-  void* page, std::size_t, DeviceKey device
+  void* page, DeviceKey device
 ) {
   #if defined(OMPUnifiedSharedMemory)
   std::free(page);

@@ -5,8 +5,8 @@
 #include "tarch/compiler/CompilerSpecificSettings.h"
 #include "tarch/multicore/Lock.h"
 
-#include <cstdlib>
 #include <cstring>
+#include <new>
 #include <sstream>
 
 tarch::logging::Log tarch::memory::MemoryManager::_log(
@@ -24,15 +24,13 @@ tarch::memory::MemoryManager::~MemoryManager() { clear(); }
 void* tarch::memory::MemoryManager::acquirePage(
   std::size_t size, [[maybe_unused]] DeviceKey device
 ) {
-  return std::aligned_alloc(AlignmentOnHeap, size);
+  return ::operator new[](size, std::align_val_t(AlignmentOnHeap));
 }
 
 void tarch::memory::MemoryManager::releasePage(
-  void*                        page,
-  [[maybe_unused]] std::size_t size,
-  [[maybe_unused]] DeviceKey   device
+  void* page, [[maybe_unused]] DeviceKey device
 ) {
-  std::free(page);
+  ::operator delete[](page, std::align_val_t(AlignmentOnHeap));
 }
 
 void* tarch::memory::MemoryManager::grabPage(
@@ -94,21 +92,65 @@ void tarch::memory::MemoryManager::returnPage(void* page, DeviceKey device) {
   _usedMemory -= size;
 }
 
-void* tarch::memory::MemoryManager::allocateRawData(
-  std::size_t size, int device
+void* tarch::memory::MemoryManager::allocateOnDevice(
+  std::size_t size, DeviceKey device, AllocationMode mode
 ) {
+  if (mode == AllocationMode::Native) {
+    void* result = acquirePage(size, device);
+    assertion2(result != nullptr, size, device);
+    return result;
+  }
+  return grabPage(size, device);
+}
+
+void tarch::memory::MemoryManager::freeOnDevice(
+  void* pointer, DeviceKey device, AllocationMode mode
+) {
+  if (pointer == nullptr) {
+    return;
+  }
+
+  if (mode == AllocationMode::Recycle) {
+    returnPage(pointer, device);
+    return;
+  }
+
+  #if PeanoDebug >= 1
+  {
+    tarch::multicore::Lock lock(_semaphore);
+    if (_deviceMemory[device].usedPages.count(pointer) != 0) {
+      logError(
+        "freeOnDevice()",
+        "pointer " << pointer << " on device " << device
+                   << " is a recycled one, but is freed as native one"
+      );
+      assertion2(false, pointer, device);
+    }
+  }
+  #endif
+
+  releasePage(pointer, device);
+}
+
+void* tarch::memory::MemoryManager::allocateRawData(
+  std::size_t size, AllocationMode mode
+) {
+  if (mode == AllocationMode::Native) {
+    return allocateOnDevice(size, accelerator::Device::HostDevice, mode);
+  }
+
   const std::size_t pageSize = tarch::padSizeToAlignment(size, AlignmentOnHeap);
-  void*             result   = grabPage(pageSize, device);
+  void*             result   = allocateOnDevice(
+    pageSize, accelerator::Device::HostDevice, mode
+  );
   #if PeanoDebug >= 1
   std::memset(result, 0xFF, pageSize);
   #endif
   return result;
 }
 
-void tarch::memory::MemoryManager::free(void* pointer, int device) {
-  if (pointer != nullptr) {
-    returnPage(pointer, device);
-  }
+void tarch::memory::MemoryManager::free(void* pointer, AllocationMode mode) {
+  freeOnDevice(pointer, accelerator::Device::HostDevice, mode);
 }
 
 void tarch::memory::MemoryManager::clear() {
@@ -117,7 +159,7 @@ void tarch::memory::MemoryManager::clear() {
   for (auto& [device, deviceMemory] : _deviceMemory) {
     for (auto& [size, pages] : deviceMemory.freePages) {
       for (void* page : pages) {
-        releasePage(page, size, device);
+        releasePage(page, device);
         _allocatedMemory -= size;
       }
       pages.clear();
@@ -146,11 +188,7 @@ std::string tarch::memory::MemoryManager::toString() const {
 }
 
 void tarch::memory::MemoryManager::copyData(
-  void* destination,
-  void* source,
-  std::size_t length,
-  [[maybe_unused]] int destinationDevice,
-  [[maybe_unused]] int sourceDevice
+  void* destination, void* source, std::size_t length
 ) {
   std::memcpy(destination, source, length);
 }

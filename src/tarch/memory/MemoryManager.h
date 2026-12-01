@@ -3,6 +3,7 @@
 #pragma once
 
 #include "tarch/logging/Log.h"
+#include "tarch/memory/AllocationMode.h"
 #include "tarch/multicore/BooleanSemaphore.h"
 
 #include <cstddef>
@@ -39,9 +40,18 @@ namespace tarch {
  * pages (memory blocks) come from and how they are returned, see
  * acquirePage() and releasePage().
  *
- * The syntax is the one of the GPUMemoryManager. In main memory, the device
- * argument has no meaning: pass tarch::accelerator::Device::HostDevice.
- * Nevertheless, pages of different device numbers are never mixed.
+ * The syntax is the one of the GPUMemoryManager without the device argument.
+ * The bookkeeping distinguishes memory spaces through a DeviceKey, as the
+ * subclass has to keep the pages of different devices apart. The routines of
+ * this class use tarch::accelerator::Device::HostDevice. A subclass declares
+ * its own allocate(), allocateRawData() and free() which accept a device. They
+ * hide the ones of this class. Do not call the latter on a subclass through a
+ * reference to this class.
+ *
+ * Each request states a tarch::memory::AllocationMode: Recycle (default) pools
+ * the memory, Native passes the request on to the system, which helps to find
+ * out whether the pool matters for a code, and lets tools such as valgrind see
+ * each allocation.
  *
  * All operations are thread-safe.
  *
@@ -53,14 +63,17 @@ namespace tarch {
  *   node [shape=box, fontsize=10];
  *   central [label="tarch::allocateMemory()\n(MemoryLocation::Heap)"];
  *   device  [label="GPUMemoryManager::allocate()"];
+ *   mode    [label="AllocationMode?"];
  *   grab    [label="grabPage()"];
  *   free    [label="free page of\nthis size?"];
  *   recycle [label="recycle it"];
  *   acquire [label="acquirePage()"];
- *   host    [label="std::aligned_alloc()"];
+ *   host    [label="new[]"];
  *   gpu     [label="omp_target_alloc() or\nsycl::malloc_device()"];
- *   central -> grab;
- *   device  -> grab;
+ *   central -> mode;
+ *   device  -> mode;
+ *   mode    -> grab    [label="Recycle"];
+ *   mode    -> acquire [label="Native"];
  *   grab    -> free;
  *   free    -> recycle [label="yes"];
  *   free    -> acquire [label="no"];
@@ -69,7 +82,8 @@ namespace tarch {
  * }
  * @enddot
  *
- * free() only moves a page back into the free pages of its size. Why we pool,
+ * With Recycle, free() only moves a page back into the free pages of its size.
+ * With Native, it invokes releasePage(). Why we pool,
  * what we have measured and which tuning we have tried and rejected is recorded
  * in the architecture decision records in src/tarch/memory/adrs.
  */
@@ -125,7 +139,10 @@ class tarch::memory::MemoryManager {
     MemoryManager() = default;
 
     /**
-     * Create a new page. The caller holds the manager's semaphore.
+     * Create a new page through the system's routines. With
+     * AllocationMode::Recycle, the caller holds the manager's semaphore. With
+     * AllocationMode::Native, it does not, i.e. the routine has to be
+     * thread-safe.
      *
      * @return Pointer to size bytes, aligned to AlignmentOnHeap in main
      *   memory. It must not be nullptr.
@@ -135,7 +152,7 @@ class tarch::memory::MemoryManager {
     /**
      * Counterpart of acquirePage().
      */
-    virtual void releasePage(void* page, std::size_t size, DeviceKey device);
+    virtual void releasePage(void* page, DeviceKey device);
 
     /**
      * Grab a page of a given size, i.e. recycle a free one or invoke
@@ -150,6 +167,21 @@ class tarch::memory::MemoryManager {
      * Hand a page back to the manager, such that grabPage() can reuse it.
      */
     void returnPage(void* page, DeviceKey device);
+
+    /**
+     * Serve a request on a memory space, see allocateRawData(). With Recycle,
+     * this is grabPage(), with Native acquirePage().
+     */
+    void* allocateOnDevice(
+      std::size_t size, DeviceKey device, AllocationMode mode
+    );
+
+    /**
+     * Counterpart of allocateOnDevice(). Passing in a nullptr is fine. In
+     * builds with PeanoDebug>=1, we report a recycled page which is freed as
+     * Native one.
+     */
+    void freeOnDevice(void* pointer, DeviceKey device, AllocationMode mode);
 
   public:
     MemoryManager(const MemoryManager& copy)            = delete;
@@ -173,14 +205,22 @@ class tarch::memory::MemoryManager {
      * @param size Count of block, i.e. number of doubles
      */
     template <class T>
-    T* allocate(std::size_t size, int device);
+    T* allocate(
+      std::size_t size, AllocationMode mode = AllocationMode::Recycle
+    );
 
     /**
      * Return a pointer to new data of size bytes.
      *
-     * This operation is thread-safe. It tries to recycle data that has been
-     * allocated before. If this is not successful, it acquires new data and
-     * then hands out this new data. The data is not initialised.
+     * This operation is thread-safe. The data is not initialised, and it is
+     * aligned to AlignmentOnHeap.
+     *
+     * With AllocationMode::Native, the data stems from an aligned new[]. The
+     * remainder of this description refers to AllocationMode::Recycle.
+     *
+     * The routine tries to recycle data that has been allocated before. If
+     * this is not successful, it acquires new data and then hands out this new
+     * data.
      *
      * In builds with PeanoDebug>=1, we fill the data with ones bit by bit, i.e.
      * every floating-point value is not a number. Tools such as valgrind do not
@@ -189,30 +229,32 @@ class tarch::memory::MemoryManager {
      * up. We do this in this routine only, as the pages of a subclass may not
      * be accessible from the host.
      *
-     * We round size up to the next multiple of AlignmentOnHeap, and all
-     * results are aligned accordingly. We never hand out a block which is
-     * bigger than that: Most Peano codes work with rather regular chunks of
-     * data, and if we used big chunks to host smaller data footprints, we
-     * would run the risk to fragment the memory.
+     * We round size up to the next multiple of AlignmentOnHeap. We never hand
+     * out a block which is bigger than that: Most Peano codes work with rather
+     * regular chunks of data, and if we used big chunks to host smaller data
+     * footprints, we would run the risk to fragment the memory.
      *
      * Before we return the address of the new data, we memorise it as booked
      * data and store the size corresponding to it. This is important: When we
      * return the data through free(), we have to look up what the underlying
      * size is and bucket sort the pointer for reusage appropriately.
      */
-    void* allocateRawData(std::size_t size, int device);
+    void* allocateRawData(
+      std::size_t size, AllocationMode mode = AllocationMode::Recycle
+    );
 
     /**
-     * Free does not actually free data, but instead hands the memory block
-     * back to the singleton, such that the next allocateRawData() call can
-     * reuse the memory region.
+     * With AllocationMode::Recycle, free does not actually free data, but
+     * instead hands the memory block back to the singleton, such that the next
+     * allocateRawData() call can reuse the memory region. With
+     * AllocationMode::Native, it releases the data through delete[].
      *
-     * The pointer has to stem from this manager. It is an error to pass in
-     * data which has been created via new or malloc, and data from this
-     * manager must not be released via delete or std::free(). Passing in a
-     * nullptr is fine.
+     * The pointer has to stem from this manager, and mode has to be the one of
+     * its allocation. It is an error to pass in data which has been created
+     * via new or malloc, and data from this manager must not be released via
+     * delete or std::free(). Passing in a nullptr is fine.
      */
-    void free(void* pointer, int device);
+    void free(void* pointer, AllocationMode mode = AllocationMode::Recycle);
 
     /**
      * Idempotent function
@@ -234,13 +276,7 @@ class tarch::memory::MemoryManager {
 
     std::string toString() const;
 
-    static void copyData(
-      void*       destination,
-      void*       source,
-      std::size_t length,
-      int         destinationDevice,
-      int         sourceDevice
-    );
+    static void copyData(void* destination, void* source, std::size_t length);
 };
 
 #include "tarch/memory/MemoryManager.cpph"

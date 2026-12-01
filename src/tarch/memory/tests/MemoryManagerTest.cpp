@@ -8,6 +8,8 @@
 #include <thread>
 #include <vector>
 
+using tarch::memory::AllocationMode;
+
 namespace {
   class CountingMemoryManager: public tarch::memory::MemoryManager {
   private:
@@ -20,12 +22,15 @@ namespace {
       return tarch::memory::MemoryManager::acquirePage(size, device);
     }
 
-    void releasePage(void* page, std::size_t size, DeviceKey device) override {
+    void releasePage(void* page, DeviceKey device) override {
       _releasedPages++;
-      tarch::memory::MemoryManager::releasePage(page, size, device);
+      tarch::memory::MemoryManager::releasePage(page, device);
     }
 
   public:
+    using tarch::memory::MemoryManager::grabPage;
+    using tarch::memory::MemoryManager::returnPage;
+
     CountingMemoryManager(int& acquiredPages, int& releasedPages):
       _acquiredPages(acquiredPages),
       _releasedPages(releasedPages) {}
@@ -41,6 +46,7 @@ void tarch::memory::tests::MemoryManagerTest::run() {
   testMethod(testRecyclePages);
   testMethod(testAlignmentAndPadding);
   testMethod(testSeparateDevices);
+  testMethod(testNativeMode);
   testMethod(testClearKeepsUsedPages);
   testMethod(testDestructorOfSubclass);
   testMethod(testConcurrentUse);
@@ -52,21 +58,21 @@ void tarch::memory::tests::MemoryManagerTest::testRecyclePages() {
   int                   released = 0;
   CountingMemoryManager manager(acquired, released);
 
-  double* first = manager.allocate<double>(1000, 0);
-  manager.free(first, 0);
-  double* second = manager.allocate<double>(1000, 0);
+  double* first = manager.allocate<double>(1000);
+  manager.free(first);
+  double* second = manager.allocate<double>(1000);
 
   validate(first == second);
   validateEquals(acquired, 1);
   validateEquals(released, 0);
 
-  double* third = manager.allocate<double>(1000, 0);
+  double* third = manager.allocate<double>(1000);
   validate(third != second);
   validateEquals(acquired, 2);
 
-  manager.free(second, 0);
-  manager.free(third, 0);
-  manager.free(nullptr, 0);
+  manager.free(second);
+  manager.free(third);
+  manager.free(nullptr);
   validateEquals(manager.getUsedMemory(), static_cast<std::size_t>(0));
 }
 
@@ -75,30 +81,30 @@ void tarch::memory::tests::MemoryManagerTest::testAlignmentAndPadding() {
   int                   released = 0;
   CountingMemoryManager manager(acquired, released);
 
-  void* data = manager.allocateRawData(1, 0);
+  void* data = manager.allocateRawData(1);
   validate(reinterpret_cast<std::uintptr_t>(data) % AlignmentOnHeap == 0);
   validateEquals(
     manager.getUsedMemory(),
     static_cast<std::size_t>(AlignmentOnHeap)
   );
-  manager.free(data, 0);
+  manager.free(data);
 
 #if PeanoDebug >= 1
   // A recycled page does not hold its old values anymore
-  void* poisoned = manager.allocateRawData(1, 0);
+  void* poisoned = manager.allocateRawData(1);
   validate(poisoned == data);
   static_cast<unsigned char*>(poisoned)[0] = 0;
-  manager.free(poisoned, 0);
-  poisoned = manager.allocateRawData(1, 0);
+  manager.free(poisoned);
+  poisoned = manager.allocateRawData(1);
   validate(static_cast<unsigned char*>(poisoned)[0] == 0xFF);
-  manager.free(poisoned, 0);
+  manager.free(poisoned);
 #endif
 
   // Same size after padding, i.e. the page is recycled
-  void* again = manager.allocateRawData(AlignmentOnHeap, 0);
+  void* again = manager.allocateRawData(AlignmentOnHeap);
   validate(again == data);
   validateEquals(acquired, 1);
-  manager.free(again, 0);
+  manager.free(again);
 }
 
 void tarch::memory::tests::MemoryManagerTest::testSeparateDevices() {
@@ -106,13 +112,46 @@ void tarch::memory::tests::MemoryManagerTest::testSeparateDevices() {
   int                   released = 0;
   CountingMemoryManager manager(acquired, released);
 
-  void* onFirstDevice = manager.allocateRawData(128, 0);
-  manager.free(onFirstDevice, 0);
-  void* onSecondDevice = manager.allocateRawData(128, 1);
+  void* onFirstDevice = manager.grabPage(128, 0);
+  manager.returnPage(onFirstDevice, 0);
+  void* onSecondDevice = manager.grabPage(128, 1);
 
   validate(onSecondDevice != onFirstDevice);
   validateEquals(acquired, 2);
-  manager.free(onSecondDevice, 1);
+  manager.returnPage(onSecondDevice, 1);
+}
+
+void tarch::memory::tests::MemoryManagerTest::testNativeMode() {
+  int                   acquired = 0;
+  int                   released = 0;
+  CountingMemoryManager manager(acquired, released);
+
+  double* first = manager.allocate<double>(100, AllocationMode::Native);
+  validate(reinterpret_cast<std::uintptr_t>(first) % AlignmentOnHeap == 0);
+  first[99] = 1.0;
+  validateEquals(acquired, 1);
+  validateEquals(manager.getUsedMemory(), static_cast<std::size_t>(0));
+  validateEquals(manager.getAllocatedMemory(), static_cast<std::size_t>(0));
+
+  manager.free(first, AllocationMode::Native);
+  validateEquals(released, 1);
+
+  // No recycling: the next request goes to the system again
+  void* second = manager.allocateRawData(800, AllocationMode::Native);
+  validateEquals(acquired, 2);
+  manager.free(second, AllocationMode::Native);
+  manager.free(nullptr, AllocationMode::Native);
+  validateEquals(released, 2);
+
+  // Both modes can be used side by side
+  double* recycled = manager.allocate<double>(100);
+  double* native   = manager.allocate<double>(100, AllocationMode::Native);
+  validate(recycled != native);
+  manager.free(native, AllocationMode::Native);
+  manager.free(recycled);
+  validateEquals(released, 3);
+  validateEquals(manager.getUsedMemory(), static_cast<std::size_t>(0));
+  validate(manager.getAllocatedMemory() > 0);
 }
 
 void tarch::memory::tests::MemoryManagerTest::testClearKeepsUsedPages() {
@@ -120,16 +159,16 @@ void tarch::memory::tests::MemoryManagerTest::testClearKeepsUsedPages() {
   int                   released = 0;
   CountingMemoryManager manager(acquired, released);
 
-  double* used   = manager.allocate<double>(64, 0);
-  double* unused = manager.allocate<double>(64, 0);
-  manager.free(unused, 0);
+  double* used   = manager.allocate<double>(64);
+  double* unused = manager.allocate<double>(64);
+  manager.free(unused);
 
   manager.clear();
   validateEquals(released, 1);
   validateEquals(manager.getAllocatedMemory(), manager.getUsedMemory());
 
   used[63] = 1.0;
-  manager.free(used, 0);
+  manager.free(used);
   manager.clear();
   manager.clear();
   validateEquals(released, 2);
@@ -141,7 +180,7 @@ void tarch::memory::tests::MemoryManagerTest::testDestructorOfSubclass() {
   int released = 0;
   {
     CountingMemoryManager manager(acquired, released);
-    manager.free(manager.allocate<int>(10, 0), 0);
+    manager.free(manager.allocate<int>(10));
   }
   validateEquals(acquired, 1);
   validateEquals(released, 1);
@@ -160,7 +199,7 @@ void tarch::memory::tests::MemoryManagerTest::testConcurrentUse() {
 
   auto allocate = [&](int thread) {
     for (int i = 0; i < NumberOfPages; i++) {
-      pages[thread][i]    = manager.allocate<int>(16 + (i % 3) * 64, 0);
+      pages[thread][i]    = manager.allocate<int>(16 + (i % 3) * 64);
       pages[thread][i][0] = thread * NumberOfPages + i;
     }
   };
@@ -186,7 +225,7 @@ void tarch::memory::tests::MemoryManagerTest::testConcurrentUse() {
   for (int thread = 0; thread < NumberOfThreads; thread++) {
     threads.emplace_back([&, thread]() {
       for (int* page : pages[(thread + 1) % NumberOfThreads]) {
-        manager.free(page, 0);
+        manager.free(page);
       }
     });
   }

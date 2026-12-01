@@ -37,6 +37,12 @@ class tarch::memory::tests::MemoryManagerTest: public tarch::tests::TestCase {
     void testSeparateDevices();
 
     /**
+     * With AllocationMode::Native, each request reaches the system and the
+     * manager books nothing.
+     */
+    void testNativeMode();
+
+    /**
      * clear() releases free pages only, and it can be called repeatedly.
      */
     void testClearKeepsUsedPages();

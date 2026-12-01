@@ -14,6 +14,11 @@ tarch::accelerator::GPUMemoryManager::~GPUMemoryManager() {
   clear();
 }
 
+tarch::accelerator::GPUMemoryManager::DeviceKey
+tarch::accelerator::GPUMemoryManager::toKey(DeviceType device) {
+  return reinterpret_cast<DeviceKey>(&device);
+}
+
 void* tarch::accelerator::GPUMemoryManager::acquirePage(
   std::size_t size, DeviceKey device
 ) {
@@ -21,23 +26,21 @@ void* tarch::accelerator::GPUMemoryManager::acquirePage(
 }
 
 void tarch::accelerator::GPUMemoryManager::releasePage(
-  void* page, std::size_t, DeviceKey device
+  void* page, DeviceKey device
 ) {
   ::sycl::free(page, *reinterpret_cast<::sycl::queue*>(device));
 }
 
 void* tarch::accelerator::GPUMemoryManager::allocateRawData(
-  std::size_t size, ::sycl::queue& device
+  std::size_t size, DeviceType device, tarch::memory::AllocationMode mode
 ) {
-  return grabPage(size, reinterpret_cast<DeviceKey>(&device));
+  return allocateOnDevice(size, toKey(device), mode);
 }
 
 void tarch::accelerator::GPUMemoryManager::free(
-  void* devicePointer, ::sycl::queue& device
+  void* devicePointer, DeviceType device, tarch::memory::AllocationMode mode
 ) {
-  if (devicePointer != nullptr) {
-    returnPage(devicePointer, reinterpret_cast<DeviceKey>(&device));
-  }
+  freeOnDevice(devicePointer, toKey(device), mode);
 }
 
 void tarch::accelerator::GPUMemoryManager::copyData(

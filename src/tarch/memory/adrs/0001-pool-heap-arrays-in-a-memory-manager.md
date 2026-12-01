@@ -40,10 +40,20 @@ separated these two effects.
 
 ## Decision
 
-1. `tarch::memory::MemoryManager` recycles blocks of main memory. It has the syntax of
-   `tarch::accelerator::GPUMemoryManager`, which becomes its subclass. The base class
-   holds the bookkeeping, a subclass only overrides `acquirePage()` and
-   `releasePage()`.
+1. `tarch::memory::MemoryManager` recycles blocks of main memory.
+   `tarch::accelerator::GPUMemoryManager` becomes its subclass. The base class holds
+   the bookkeeping, a subclass overrides `acquirePage()` and `releasePage()` and
+   declares the routines which accept a device. The interface of the base class has no
+   device argument: in main memory it had no meaning (only `HostDevice` was ever
+   passed in outside of tests). Internally, the bookkeeping still keys the blocks by
+   device.
+   Allocation and `free()` take an `AllocationMode`, both in the base class and in the
+   subclass: `Recycle` (default) pools, `Native` maps directly onto (aligned) `new[]`
+   and `delete[]`, or onto the OpenMP or SYCL routines. `free()` needs the mode too,
+   so that a native block reaches the system without a look-up. Freeing with the
+   wrong mode is an error: a native block freed as recycled one is reported as
+   unknown; the reverse mistake is reported with `PeanoDebug>=1` only, and corrupts the
+   bookkeeping otherwise.
 2. `tarch::allocateMemory()` and `tarch::freeMemory()` serve
    `MemoryLocation::Heap` from the manager.
 3. The temporaries which the kernel generators (dslhype, dslhype2) emit for host

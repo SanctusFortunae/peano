@@ -24,7 +24,7 @@ void* tarch::internal::allocateRawData(
   switch (location) {
   case MemoryLocation::Heap:
   case MemoryLocation::ManagedSharedAcceleratorDeviceMemory:
-    data = tarch::memory::MemoryManager::getInstance().allocateRawData(size, accelerator::Device::HostDevice);
+    data = tarch::memory::MemoryManager::getInstance().allocateRawData(size);
     break;
   }
 
@@ -38,7 +38,7 @@ void tarch::freeMemory(void* data, MemoryLocation location, int device) {
   case MemoryLocation::Heap:
   case MemoryLocation::ManagedSharedAcceleratorDeviceMemory:
     if (data!=nullptr) {
-      tarch::memory::MemoryManager::getInstance().free(data, accelerator::Device::HostDevice);
+      tarch::memory::MemoryManager::getInstance().free(data);
     }
     break;
   }

@@ -19,11 +19,11 @@ std::string tarch::toString(MemoryLocation value) {
 
 void* tarch::internal::allocateRawData(std::size_t size, [[maybe_unused]] MemoryLocation location, int) {
   assertion2(size > 0, size, toString(location));
-  return tarch::memory::MemoryManager::getInstance().allocateRawData(size, accelerator::Device::HostDevice);
+  return tarch::memory::MemoryManager::getInstance().allocateRawData(size);
 }
 
 void tarch::freeMemory(void* data, MemoryLocation, int) {
-  tarch::memory::MemoryManager::getInstance().free(data, accelerator::Device::HostDevice);
+  tarch::memory::MemoryManager::getInstance().free(data);
 }
 
 void tarch::gpuAbort() { std::abort(); }
