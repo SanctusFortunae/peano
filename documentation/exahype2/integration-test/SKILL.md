@@ -37,8 +37,9 @@ the mesh changes).
 
 The expected values, errors and minimum orders below stem from the long default end times of
 the Python scripts. They do not apply to the short runs. To judge the short runs, compare
-the compilers and load balancings with each other, and report a missed order or tolerance
-as such, not as proof of a regression. Observed on 2026-11-28 (incomplete run, the gauge
+the compilers and load balancings with each other. A missed convergence order triggers the
+safety guard below. Report a missed tolerance of the point source check as such, not as
+proof of a regression. Observed on 2026-11-28 (incomplete run, the gauge
 wave not run):
 
 - point source: with one tree, `fusion`, `assembly-fusion` and
@@ -55,7 +56,8 @@ A set is one task graph compiler with one numerical scheme (the point source che
 scheme only, i.e. there a set is a compiler). The scripts stop a set at its first failed
 build, run or check, including a missed convergence order: They skip its remaining meshes
 (and formulations), and they do not run it with the load balancings that follow. All other
-sets continue. Do not rerun skipped parts unless the user asks for it. Each script ends
+sets continue. Do not rerun skipped parts unless the user asks for it or the safety guard
+below requires it. Each script ends
 with a table of the verdicts per set and load balancing (`PASSED`, `FAILED: <reason>` or
 `not run`). Report these tables.
 
@@ -65,6 +67,73 @@ As the load balancing `none` runs first, a set which fails there tells you nothi
 All three scripts accept `--end-time`. The expected values and minimum orders below stem
 from the default end times. With a different end time, use new work directories, as
 finished runs are reused.
+
+## Safety guard: rerun a missed convergence order with ten times the end time
+
+By default, run the short experiments only. Short runs can miss a convergence order although
+the scheme is fine, as the error is not yet dominated by the term which determines the order.
+The entropy wave with rk2fd4 (minimum order 1.8, `sequential`, one tree, order of the maximum
+error between 81 and 243 grid cells per axis) showed this on 2026-11-29:
+
+| End time              | 0.00158 | 0.00316 | 0.01264 | 0.0158 | 0.05 |
+|-----------------------|---------|---------|---------|--------|------|
+| Order (maximum error) | 1.54    | 1.58    | 1.88    | 1.89   | 1.92 |
+
+Therefore, after the script has finished, rerun each set whose convergence order is too low
+with **ten times** the end time, and check its order again.
+
+### Which failures trigger the guard
+
+Only a missed order does, i.e. a verdict `FAILED: <size>: order <o> is below <minimum>`
+(entropy wave), or `FAILED: <scheme> <formulation>: order <o> < <minimum>` (gauge wave) in
+which all reasons are of this kind. Nothing else does: failed builds or runs, crashes,
+hangs, a last snapshot before the end time, a wrong number of trees, runs skipped for lack
+of memory, or fewer than two meshes. These stay `FAILED`. The point source check
+has no convergence order, i.e. the guard never applies to it.
+
+### What to rerun
+
+Rerun exactly the one set which has missed its order, with the one load balancing under
+which it has done so. Call the Python script of the study directly, with `PATH` and
+`PYTHONPATH` set as in the prerequisites. Use a work directory of its own for the long runs,
+as finished runs are reused. The end times are ten times the ones in
+`run-integration-tests.sh`:
+
+```sh
+# entropy wave: end time 10 * 0.00158
+python3 benchmarks/exahype2/euler/smooth-convergence-test/convergence-study.py \
+    --work-directory <work directory>/guard/long/entropy-wave --end-time 0.0158 \
+    --load-balancing <load balancing> --compilers <compiler> --schemes <scheme>
+
+# gauge wave: end time 10 * 0.0185
+python3 benchmarks/exagrype/gauge-wave/convergence-study.py \
+    --work-directory <work directory>/guard/long/gauge-wave \
+    --output-directory <work directory>/guard/long/gauge-wave/out --end-time 0.185 \
+    --load-balancing <load balancing> --compilers <compiler> --schemes <scheme>
+```
+
+If several sets have missed their order, rerun them one after another. A script accepts
+several values per option but runs all their combinations, so combine sets in one call only
+if every combination has missed its order. The long runs take about ten times as long as the
+short ones, and the watchdog of `run-integration-tests.sh` does not cover them: watch for
+hanging runs.
+
+### Verdict
+
+- The long run reaches the minimum order: the set passes. The minimum orders stay as they
+  are. Do not lower them, and do not extend the end time any further.
+- The long run misses the order, too, or fails for any other reason: the set is `FAILED`.
+  Do not rerun it again.
+
+If the set passes, the load balancings after the failed one are still missing, as the script
+has not run them (`not run`). Run them for this set with the short end time of
+`run-integration-tests.sh` (pass `--end-time`, as the default of the scripts is long) in
+`<work directory>/guard/short/<study>`. The guard applies to these runs in the same way.
+
+Report the guard separately from the script's tables, which only know the short runs: For
+each set which has triggered it, give both end times, both orders, the minimum order and the
+final verdict. A script which exits non-zero only because of sets which pass the guard does
+not make the integration test fail.
 
 ## Load balancing
 
