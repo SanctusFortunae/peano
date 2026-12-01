@@ -28,12 +28,19 @@ namespace tarch {
  * library): The manager keeps the block and hands it out again to the next
  * request of the same size.
  *
- * Peano codes allocate big arrays of only a few different sizes (the data of
- * cells and faces, temporaries of compute kernels) at a high rate, often on one
- * thread and release them on another one. With glibc's malloc, such a pattern
+ * Peano codes allocate big arrays of only a few different sizes, such as the
+ * data of cells and faces, at a high rate, often on one thread, and release them
+ * on another one. With glibc's malloc, such a pattern
  * leaves a lot of free memory stuck within the per-thread arenas, i.e. the
  * memory footprint of a code can be way bigger than the memory it actually
  * uses.
+ *
+ * The manager serves Peano's data management: the data classes which the
+ * Python API generates for cells and faces, the arrays of exahype2::CellData
+ * and the exchange buffers of the stacks draw their memory from it. They ask
+ * tarch::allocateMemory() for tarch::memory::AllocationMode::Recycle. Without
+ * this flag, tarch::allocateMemory() is a plain allocation through the system,
+ * i.e. compute kernels decide themselves how they handle their memory.
  *
  * The manager is the base class of tarch::accelerator::GPUMemoryManager. It
  * holds all of the bookkeeping. A subclass only has to specify where new
@@ -61,7 +68,7 @@ namespace tarch {
  * digraph MemoryManager {
  *   rankdir=LR;
  *   node [shape=box, fontsize=10];
- *   central [label="tarch::allocateMemory()\n(MemoryLocation::Heap)"];
+ *   central [label="tarch::allocateMemory(...,\nAllocationMode::Recycle)"];
  *   device  [label="GPUMemoryManager::allocate()"];
  *   mode    [label="AllocationMode?"];
  *   grab    [label="grabPage()"];

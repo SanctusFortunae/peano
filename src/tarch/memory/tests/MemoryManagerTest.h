@@ -59,7 +59,7 @@ class tarch::memory::tests::MemoryManagerTest: public tarch::tests::TestCase {
     void testConcurrentUse();
 
     /**
-     * tarch::allocateMemory() and tarch::freeMemory() use the singleton.
+     * tarch::allocateMemory() uses the pool with AllocationMode::Recycle only.
      */
     void testCentralAllocationRoutines();
 

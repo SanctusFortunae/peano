@@ -10,9 +10,9 @@
 
 {{NAMESPACE | join("::")}}::{{CLASSNAME}}::{{CLASSNAME}}():
   _dataSmartPointer(
-    tarch::allocateMemory< {{FLOAT_TYPE}} >( {{MPI_ELEMENTS_PER_FLOAT}}*Cardinality, tarch::MemoryLocation::Heap ),
+    tarch::allocateMemory< {{FLOAT_TYPE}} >( {{MPI_ELEMENTS_PER_FLOAT}}*Cardinality, tarch::MemoryLocation::Heap, tarch::accelerator::Device::HostDevice, tarch::memory::AllocationMode::Recycle ),
     [] (auto p) {
-      tarch::freeMemory( p, tarch::MemoryLocation::Heap );
+      tarch::freeMemory( p, tarch::MemoryLocation::Heap, tarch::accelerator::Device::HostDevice, tarch::memory::AllocationMode::Recycle );
     }
   ) {
   value = _dataSmartPointer.get();
@@ -23,7 +23,7 @@
   _dataSmartPointer(
     nullptr,
     [] (auto p) {
-      tarch::freeMemory( p, tarch::MemoryLocation::Heap );
+      tarch::freeMemory( p, tarch::MemoryLocation::Heap, tarch::accelerator::Device::HostDevice, tarch::memory::AllocationMode::Recycle );
     }
   ) {
   value = nullptr;
@@ -61,9 +61,9 @@ void {{NAMESPACE | join("::")}}::{{CLASSNAME}}::clone(const {{CLASSNAME}}& other
 
   if (other.value!=nullptr) {
     _dataSmartPointer = std::shared_ptr< {{FLOAT_TYPE}}[] >(
-      tarch::allocateMemory< {{FLOAT_TYPE}} >( {{MPI_ELEMENTS_PER_FLOAT}}*Cardinality, tarch::MemoryLocation::Heap ),
+      tarch::allocateMemory< {{FLOAT_TYPE}} >( {{MPI_ELEMENTS_PER_FLOAT}}*Cardinality, tarch::MemoryLocation::Heap, tarch::accelerator::Device::HostDevice, tarch::memory::AllocationMode::Recycle ),
       [] (auto p) {
-        tarch::freeMemory( p, tarch::MemoryLocation::Heap );
+        tarch::freeMemory( p, tarch::MemoryLocation::Heap, tarch::accelerator::Device::HostDevice, tarch::memory::AllocationMode::Recycle );
       }
     );
     value = _dataSmartPointer.get();

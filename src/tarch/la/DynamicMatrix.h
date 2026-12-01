@@ -69,12 +69,6 @@ public:
     bool                 innerProduct
   );
 
-  /**
-   * Wrap existing data. The matrix takes over the ownership of data and
-   * releases it through tarch::freeMemory(). The data hence has to stem from
-   * tarch::allocateMemory() with tarch::MemoryLocation::Heap. Data created
-   * with new[] or malloc() must not be passed in.
-   */
   DynamicMatrix(int rows, int cols, double* data);
 
   DynamicMatrix& operator=(const DynamicMatrix&) = delete;

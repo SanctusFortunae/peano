@@ -1,55 +1,56 @@
-# ADR 0002: Allocate arrays of plain data through the memory pool, not through new
+# ADR 0002: Native data management pools its arrays, compute kernels decide themselves
 
 Status: accepted
 Date: 2026-12-01
 
 ## Context
 
-`tarch::allocateMemory()` and `tarch::freeMemory()` serve main memory from
-`tarch::memory::MemoryManager` (ADR 0001). The pool only helps with the data which
-go through these routines. Every `new[]` bypasses it: Its blocks live in glibc's
-arenas, between the free space which other allocations leave behind, and nothing in
-Peano accounts for them.
+`tarch::memory::MemoryManager` (ADR 0001) lowers the memory footprint if the arrays
+of cell and face data come from it. For the temporaries of compute kernels, no single
+answer exists: whether pooling pays off depends on the task graph (ADR 0001).
 
 ## Decision
 
-Arrays of plain data which a code allocates at runtime, i.e. outside of one-off setup
-code, are allocated through `tarch::allocateMemory<T>(count,
-tarch::MemoryLocation::Heap)` and released through `tarch::freeMemory(pointer,
-tarch::MemoryLocation::Heap)` instead of `new T[count]` and `delete[]` (or `malloc()`
-and `free()`). The rule holds for hand-written C++ and for the C++ which Python
-generators emit.
+The rules below cover the native C++ code of Peano and its extensions such as
+ExaHyPE, and the C++ which the Python API generates for the data management.
 
-The rule does not cover:
+1. **Data management** means the code which creates, copies, moves and destroys the
+   data of grid entities: the generated data classes, the containers which the
+   generated observers instantiate, the stacks and the data exchange. If it allocates
+   an array of plain data at run time, it picks the pool:
 
-- Element types which need a constructor or destructor: `tarch::allocateMemory()`
-  returns raw memory and `tarch::freeMemory()` calls no destructor.
-- Single objects, which keep `new`, preferably behind a smart pointer.
-- Standard containers.
-- Arrays of a small size which is known at compile time: they belong on the stack
-  (`std::array`, `tarch::la::Vector`).
-- Memory which a third-party library allocates or releases.
-- The temporaries of the kernels which the DSLs (dslhype, dslhype2) generate. A
-  thread releases them itself, soon after it has allocated them, and pooling them
-  costs run time without saving memory (ADR 0001).
-- Device code, which cannot call the host's manager. Device memory comes from
-  `tarch::accelerator::GPUMemoryManager`.
+       tarch::allocateMemory<T>(count, tarch::MemoryLocation::Heap,
+         tarch::accelerator::Device::HostDevice, tarch::memory::AllocationMode::Recycle);
+       tarch::freeMemory(pointer, tarch::MemoryLocation::Heap,
+         tarch::accelerator::Device::HostDevice, tarch::memory::AllocationMode::Recycle);
 
-Code calls the two `tarch` routines rather than the `MemoryManager` singleton, as
-they cover all memory locations and backends.
+2. **Compute kernels** (patch and DG kernels, Riemann solvers, reconstruction,
+   interpolation and restriction, linear algebra, and what the DSLs generate for them)
+   decide themselves how they handle their memory: the stack, scratch memory,
+   `new[]`, `tarch::allocateMemory()` without a mode, or the pool if measurements
+   justify it. We do not change them along with the data management.
 
-We apply the rule to new code and to code which we change for another reason. We do
-not retrofit the existing `new[]`s in one go.
+The default of `tarch::allocateMemory()` is `AllocationMode::Native`, i.e. nothing
+ends up in the pool without saying so.
+
+The first rule does not cover element types which need a constructor or destructor
+(`tarch::allocateMemory()` returns raw memory), single objects, standard containers,
+memory of third-party libraries, one-off setup code, and device memory, which comes
+from `tarch::accelerator::GPUMemoryManager`.
+
+Code calls the two `tarch` routines rather than the `MemoryManager` singleton, as they
+cover all memory locations and backends.
+
+We apply the rules to new code and to code which we change for another reason. Which
+allocations use the pool today is listed in ADR 0001.
 
 ## Consequences
 
-- A pointer has to be released by the counterpart of the routine which created it.
-  Mixing `tarch::allocateMemory()` with `delete[]` or `std::free()` corrupts the
-  heap. Smart pointers need a deleter which calls `tarch::freeMemory()`.
-- Pooling is no goal in itself, as the generated kernels show (ADR 0001). The rule
-  buys uniformity: the arrays are accounted for in one place, and the manager can be
-  tuned without touching the allocating code. Where measurements show that the pool
-  does not pay off, we record the exception here.
+- A pointer is released with the mode of its allocation. The class which allocates
+  pooled data also releases it. We do not hand over the ownership of pooled data to
+  code which releases it in another way (ADR 0001 on how far this is detected).
 - The pool keeps blocks by their exact size. Arrays whose size changes from call to
-  call let the pool grow (ADR 0001). Such code has to be checked before it follows
-  the rule, e.g. with `MemoryManager::getAllocatedMemory()`.
+  call let the pool grow. Check such code, e.g. with
+  `MemoryManager::getAllocatedMemory()`.
+- Kernels can be tuned independently of Peano. The flip side: nothing forces them to
+  handle memory well, and whoever changes a task graph has to check them again.

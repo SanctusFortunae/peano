@@ -39,10 +39,11 @@ Search for some common flaws in lots of projects:
 4. Python strings that represent C++ code snippets should, where possible, not rely on naming conventions, but instead directly get the Python object that represents what a C++ code should couple to and ask this Python object what C++ names it will generate. The logic which names to pick sits within the emitting Python code, and all other places read from there rather than assuming certain names.
 5. All C++ docu is in the header files next to the method declaration.
 6. Minimise in-code documentation, both in Python and C++. Try to move descriptions into the method documentations.
-7. Arrays of plain data come from Peano's memory pool, i.e. flag `new[]`/`delete[]` and `malloc()`/`free()` of such arrays, in C++
-   and in Python strings which emit C++. They should use `tarch::allocateMemory()`/`tarch::freeMemory()`. Flag pooled data which is
-   released through anything but `tarch::freeMemory()` as a bug. The exceptions (e.g. types with constructors, device code) are listed
-   in the section "Memory allocation" of conventions.dox.
+7. In native Peano/ExaHyPE data management (generated data classes, containers which observers instantiate, stacks, data exchange),
+   arrays of plain data come from Peano's memory pool. Flag `new[]`, `malloc()` or a `tarch::allocateMemory()` without
+   `tarch::memory::AllocationMode::Recycle` there, in C++ and in Python strings which emit C++. Flag pooled data which is released
+   without that mode as a bug. Do NOT flag compute kernels and the code which DSLs generate for them: they decide themselves how to
+   handle their memory. Details and exceptions are in the section "Memory allocation" of conventions.dox.
 
 If we find such flaws, report them to the user.
 

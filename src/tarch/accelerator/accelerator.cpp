@@ -19,11 +19,19 @@ std::string tarch::toString(MemoryLocation value) {
 
 void* tarch::internal::allocateRawData(std::size_t size, [[maybe_unused]] MemoryLocation location, int) {
   assertion2(size > 0, size, toString(location));
-  return tarch::memory::MemoryManager::getInstance().allocateRawData(size);
+  // Aligned alloc requires size to be a multiple of the alignment
+  void* data = std::aligned_alloc(
+    AlignmentOnHeap,
+    padSizeToAlignment(size, AlignmentOnHeap)
+  );
+  assertion(data);
+  return data;
 }
 
 void tarch::freeMemory(void* data, MemoryLocation, int) {
-  tarch::memory::MemoryManager::getInstance().free(data);
+  if (data!=nullptr) {
+    std::free(data);
+  }
 }
 
 void tarch::gpuAbort() { std::abort(); }
@@ -39,4 +47,31 @@ std::size_t tarch::padSizeToAlignment(std::size_t size, std::size_t alignment) {
   // Pad to nearest multiple of alignment.
   int padding = size % alignment == 0 ? 0 : alignment - (size % alignment);
   return size + padding;
+}
+
+void* tarch::internal::allocateRawData(
+  std::size_t                   size,
+  MemoryLocation                location,
+  int                           device,
+  tarch::memory::AllocationMode mode
+) {
+  if (mode == tarch::memory::AllocationMode::Native) {
+    return allocateRawData(size, location, device);
+  }
+  assertion2(location == MemoryLocation::Heap, size, toString(location));
+  return tarch::memory::MemoryManager::getInstance().allocateRawData(size);
+}
+
+void tarch::freeMemory(
+  void*                         data,
+  MemoryLocation                location,
+  int                           device,
+  tarch::memory::AllocationMode mode
+) {
+  if (mode == tarch::memory::AllocationMode::Native) {
+    freeMemory(data, location, device);
+    return;
+  }
+  assertion1(location == MemoryLocation::Heap, toString(location));
+  tarch::memory::MemoryManager::getInstance().free(data);
 }

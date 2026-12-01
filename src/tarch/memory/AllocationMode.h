@@ -5,8 +5,9 @@
 namespace tarch {
   namespace memory {
     /**
-     * How tarch::memory::MemoryManager and its subclasses serve a request. A
-     * block has to be freed with the mode with which it has been allocated.
+     * How a request for memory is served: by tarch::allocateMemory(), by
+     * tarch::memory::MemoryManager or by one of its subclasses. A block has to
+     * be freed with the mode with which it has been allocated.
      */
     enum class AllocationMode {
       /**
@@ -15,9 +16,11 @@ namespace tarch {
        */
       Recycle,
       /**
-       * The request maps directly onto the system's routines: new[] and
-       * delete[] in main memory, the OpenMP or SYCL routines on a device. The
-       * manager does not book the block, i.e. it does not count it either.
+       * The request maps directly onto the system's routines, and the pool
+       * neither books nor counts the block. tarch::allocateMemory() uses
+       * std::aligned_alloc() on the host (and std::free()). The managers use
+       * an aligned new[] and delete[] in main memory, and the OpenMP or SYCL
+       * routines on a device. Do not mix the two.
        */
       Native
     };

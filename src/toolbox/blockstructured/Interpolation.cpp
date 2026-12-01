@@ -1577,10 +1577,8 @@ void toolbox::blockstructured::
                               - normalisedSourcePosition)
                              * (double)numberOfDoFsPerAxisInSourcePatch;
 
-      double* matrixData = tarch::allocateMemory<double>(
-        destinationDimensionsProduct * numberOfDerivatives,
-        tarch::MemoryLocation::Heap
-      );
+      double* matrixData = new double
+        [destinationDimensionsProduct * numberOfDerivatives];
       int writeIndex = 0;
 
       dfor(localDestinationVolume, destinationSpan) {

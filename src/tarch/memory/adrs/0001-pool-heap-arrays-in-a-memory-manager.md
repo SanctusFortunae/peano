@@ -1,4 +1,4 @@
-# ADR 0001: Pool the heap arrays in tarch::memory::MemoryManager
+# ADR 0001: Peano's data management draws from tarch::memory::MemoryManager
 
 Status: accepted
 Date: 2026-12-01
@@ -6,7 +6,7 @@ Date: 2026-12-01
 ## Context
 
 Peano codes allocate big arrays of a few sizes at a high rate: the data of cells and
-faces which is not persistent, and the temporaries of the compute kernels. With
+faces which is not persistent. Compute kernels allocate temporaries on top. With
 glibc's malloc, the memory footprint of such a code is much bigger than the memory it
 uses, and it varies from run to run. `MALLOC_ARENA_MAX=2` helps with some codes, but
 it is an environment variable which every user has to know about.
@@ -48,43 +48,58 @@ separated these two effects.
    passed in outside of tests). Internally, the bookkeeping still keys the blocks by
    device.
    Allocation and `free()` take an `AllocationMode`, both in the base class and in the
-   subclass: `Recycle` (default) pools, `Native` maps directly onto (aligned) `new[]`
-   and `delete[]`, or onto the OpenMP or SYCL routines. `free()` needs the mode too,
-   so that a native block reaches the system without a look-up. Freeing with the
-   wrong mode is an error: a native block freed as recycled one is reported as
-   unknown; the reverse mistake is reported with `PeanoDebug>=1` only, and corrupts the
-   bookkeeping otherwise.
-2. `tarch::allocateMemory()` and `tarch::freeMemory()` serve
-   `MemoryLocation::Heap` from the manager.
-3. The temporaries which the kernel generators (dslhype, dslhype2) emit for host
-   kernels keep `new[]` and `delete[]`, see below.
+   subclass: `Recycle` (default of the managers) pools, `Native` maps directly onto
+   (aligned) `new[]` and `delete[]`, or onto the OpenMP or SYCL routines. `free()`
+   needs the mode too, so that a native block reaches the system without a look-up.
+2. `tarch::allocateMemory()` and `tarch::freeMemory()` accept the `AllocationMode` as
+   an optional last argument. Its default is `Native`: the routines then do exactly
+   what they did before there was a pool (`std::aligned_alloc()` and `std::free()` in
+   the host backend, whose files are unchanged). `Recycle` picks the pool and is
+   limited to `MemoryLocation::Heap`.
+3. Peano's data management passes `Recycle`. Compute kernels do not: they keep their
+   original code and decide themselves how to handle their memory, now or later.
 
-### How the expensive allocations use the manager
+### Who uses the pool
 
-| allocation                                   | how                                                                 |
-|----------------------------------------------|---------------------------------------------------------------------|
-| arrays of cell and face data (generated)     | already call `tarch::allocateMemory()`, no change                   |
-| temporaries of host kernels (dslhype, dslhype2) | not moved, see below                                           |
-| temporaries of FV and MUSCL-Hancock Riemann loops, I&R kernels | already call `tarch::allocateMemory()` |
-| device data (GPUMemoryManager)               | inherits the bookkeeping                                            |
+| allocation                                                          | pool                |
+|---------------------------------------------------------------------|---------------------|
+| arrays of cell and face data (the generated data classes, which the observers instantiate) | yes |
+| host arrays of `exahype2::CellData` (observers create one per kernel call)                 | yes |
+| exchange buffers of `STDVectorStackOverSmartPointers`                                     | yes |
+| generated kernels (dslhype, dslhype2), Riemann, reconstruction, interpolation and restriction kernels, `tarch::la` | no, as before |
+| `exahype2::CopyCellDataGPU` and `CellDataFlattened`, particle memory pools                | no, as before |
+| single objects, e.g. the tasks which observers create (they need constructors)             | no, as before |
+| device data (`GPUMemoryManager`)                                    | its own pages       |
 
-Not moved: small objects (grid traversal events, MPI requests, control blocks of smart
-pointers), which glibc serves well, and the initial data of TwoPunctures, which is
-setup code. Accelerator kernels keep their allocation.
+The observers do not allocate arrays themselves. In the single black hole, the
+generated files which differ through this decision are the data classes in
+`celldata/` and `facedata/`; the observers reach the pool through these classes and
+through `exahype2::CellData`.
 
-### The temporaries of the generated kernels
+### Compute kernels
 
-We moved them to the pool (commit `7a8904a7f`) and reverted this. They account for
-the most bytes, but each is released by the thread which allocated it, soon after,
-and glibc handles this well. In the single black hole, moving them
+No pool is forced upon them, as the best choice depends on the task graph. In the
+single black hole, we moved the temporaries of the generated kernels to the pool
+(commit `7a8904a7f`, reverted):
 
-- does not change the memory footprint,
-- costs 2 to 3 percent of the run time of `fusion` and of the run with AMR and load
-  balancing (wall time 23.86 to 24.38 s and 73.7 to 76.1 s). Per-thread caches do
-  not remove the cost in `fusion`, i.e. it is not the lock,
-- changes the final snapshot by at most 7e-18 relative to max(1, value). With
-  `-ffp-model=precise -ffp-contract=off` it is bit-identical, i.e. the compiler
-  contracts the floating-point operations differently.
+- The memory footprint does not change, although they account for the most bytes.
+- With the task graph compilers of the time, this cost 2 to 3 percent of the run time
+  of `fusion` and of the run with AMR and load balancing (23.86 to 24.38 s and 73.7
+  to 76.1 s). Per-thread caches did not remove the cost in `fusion`.
+- With a prototype of `assembly-concatenation-fusion` which needs one mesh sweep per
+  Runge-Kutta stage (branch `peano-task-graph-optimisation`, one tree, 8 threads),
+  `new[]` is the slower one: 0.567 against 0.456 s per time step (24 percent; another
+  session has measured 0.505 against 0.416 s). One binary which switches between the
+  `AllocationMode`s shows that the mode is the reason: `Recycle` 0.455 s, `Native`
+  0.576 s. Both execute the same number of instructions, and the allocator's own code
+  takes 0.3 of 10.7 additional CPU seconds. The memory-intensive functions wait
+  longer for main memory: `Native` moves some 147 instead of 115 GB (VTune). That
+  recycled blocks are still cached is our explanation, but we have not proven it.
+- With 8 trees, the other session has measured that short tasks are 3 to 6 times
+  slower with pooled temporaries, mainly due to the pool's lock, although the whole
+  time step remained faster. We have not reproduced this.
+- Pooled temporaries change the final snapshot by at most 7e-18 relative to max(1,
+  value). With `-ffp-model=precise -ffp-contract=off` it is bit-identical.
 
 ### Gains
 
@@ -140,10 +155,11 @@ Not part of the decision. "Measured" refers to the measurements above.
    the AMR case, the pool holds only 8 percent more than the code uses at most. The
    stage inputs and face updates matter most, so the next lever is the task graph:
    how long these temporaries live, i.e. over how many traversals.
-2. **Per-thread scratch memory for the generated kernels**, sized once, or arrays on
-   the stack where sizes are compile time constants. This removes the traffic (28 GiB
-   in 13 steps) instead of making it cheaper. `muc/exahype` has tried scratch memory
-   for ADER-DG. Not measured here.
+2. **Memory handling of the generated kernels**, which is up to them: per-thread
+   scratch memory sized once, one block for all temporaries of a kernel, arrays on the
+   stack where sizes are compile time constants, or the pool as a generator option.
+   `muc/exahype` has tried scratch memory for ADER-DG. Scratch memory has to remain
+   safe if OpenMP switches tasks on a thread.
 3. **TwoPunctures** accounts for two thirds of all allocation calls of a run (some 22
    million, most of them tiny, setup only). Reusing its work arrays targets the setup
    time. Not measured.
@@ -171,23 +187,26 @@ Not part of the decision. "Measured" refers to the measurements above.
 
 ## Consequences
 
-- Everything which stems from `tarch::allocateMemory()` has to be released through
-  `tarch::freeMemory()`, and vice versa. `std::free()` or `delete[]` on such data
-  corrupts the heap. The manager reports pointers which it does not know as an error,
-  which terminates the code, also in release builds.
-- Before the pool, `tarch::freeMemory()` was `std::free()` and accepted data from
-  `new[]`. The second-order interpolation of `toolbox::blockstructured` relied on
-  this: it handed `new double[]` data to a `tarch::la::DynamicMatrix` which releases
-  it through `tarch::freeMemory()`. The unit tests found it. A comparison of
-  allocations and frees file by file does not find such a transfer of ownership.
-  There may be further ones in code which no test runs.
+- A block has to be released with the `AllocationMode` of its allocation. Releasing
+  pooled data through `std::free()`, `delete[]` or `tarch::freeMemory()` without
+  `Recycle` is only detected once the system hands out the same address to the pool
+  again. The reverse mistake (releasing other data with `Recycle`) is reported at once
+  and terminates the code. Pooled arrays hence stay within the class which allocates
+  them: the data classes, `exahype2::CellData` and the stack release their own arrays
+  only.
+- Two older mismatches remain in kernel code, which we leave as it was: the
+  second-order interpolation hands `new double[]` data to a
+  `tarch::la::DynamicMatrix`, which releases it through `tarch::freeMemory()`, and an
+  ExaParty kernel benchmark releases data of `tarch::allocateMemory()` through
+  `delete[]`. Both work with the system's allocator, which has to stay the one behind
+  `Native` for as long as they exist.
 - The manager does not return memory before someone calls `clear()`. Its footprint is
   the sum, over all sizes, of the maximum number of blocks of that size which have
   been in use at the same time. A code whose phases use different sizes holds the
   blocks of all phases.
-- Codes with many different sizes, such as the exchange buffers of
-  `STDVectorStackOverSmartPointers` in MPI runs, accumulate blocks of each size.
-  This has not been measured. (The runs with AMR and SpreadOut use a single rank.)
+- The sizes of the exchange buffers of `STDVectorStackOverSmartPointers` and of
+  `exahype2::CellData` for several cells vary, and the pool keeps blocks of each size.
+  This has not been measured with MPI, i.e. with several ranks the pool might grow.
 - The singleton is never destroyed, as static objects free memory at shutdown.
 - Recycled blocks hold old values, and memory checkers such as valgrind consider
   them initialised, i.e. they do not report reads before writes anymore. (Such a

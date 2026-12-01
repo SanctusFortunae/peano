@@ -238,20 +238,28 @@ void tarch::memory::tests::MemoryManagerTest::testConcurrentUse() {
 }
 
 void tarch::memory::tests::MemoryManagerTest::testCentralAllocationRoutines() {
-  const std::size_t usedBefore = tarch::memory::MemoryManager::getInstance()
-                                   .getUsedMemory();
+  tarch::memory::MemoryManager& pool = tarch::memory::MemoryManager::getInstance();
+  const std::size_t usedBefore       = pool.getUsedMemory();
 
-  double* data = tarch::allocateMemory<double>(
+  // Without a mode, the pool is not involved
+  double* plain = tarch::allocateMemory<double>(
+    123, tarch::MemoryLocation::Heap
+  );
+  validateEquals(pool.getUsedMemory(), usedBefore);
+  tarch::freeMemory(plain, tarch::MemoryLocation::Heap);
+
+  double* pooled = tarch::allocateMemory<double>(
     123,
-    tarch::MemoryLocation::Heap
+    tarch::MemoryLocation::Heap,
+    tarch::accelerator::Device::HostDevice,
+    AllocationMode::Recycle
   );
-  validate(
-    tarch::memory::MemoryManager::getInstance().getUsedMemory() > usedBefore
+  validate(pool.getUsedMemory() > usedBefore);
+  tarch::freeMemory(
+    pooled,
+    tarch::MemoryLocation::Heap,
+    tarch::accelerator::Device::HostDevice,
+    AllocationMode::Recycle
   );
-  tarch::freeMemory(data, tarch::MemoryLocation::Heap);
-  validateEquals(
-    tarch::memory::MemoryManager::getInstance().getUsedMemory(),
-    usedBefore
-  );
-  tarch::freeMemory(nullptr, tarch::MemoryLocation::Heap);
+  validateEquals(pool.getUsedMemory(), usedBefore);
 }
