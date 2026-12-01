@@ -166,6 +166,17 @@ differences to the single lock within each round:
 | one lock-free stack per size (tagged head), block header     | -1.7 percent    | -1.9 percent    |
 | one pool per thread, block header, blocks return to their owner through a lock-free stack | +38 percent | +8.5 percent |
 
+- A second series with 8 trees only (10 rounds, the order of the variants shuffled in
+  each round, 12 s apart; median of the per-round differences to the single lock,
+  0.637 s per step; the committed code and the prototype of it differ by 0.1
+  percent): locks per size +0.1 percent, lock-free stacks -0.6 percent (faster in 8 of
+  10 rounds), and a cache of the blocks which a thread has just freed in front of the
+  lock-free stacks (blocks per size and thread: 2, 4, 8) +1.3, +5.5 and +12.0 percent,
+  slower in every round. Peak memory is the same (876 to 901 MiB). The probable reason
+  is that a thread cache hides the freshest blocks from the thread which allocates next
+  (it takes an older, uncached block), i.e. the best policy is one list from which all
+  threads take the block which has been freed last. We have not measured the cache
+  misses of the thread cache.
 - The differences of the first two alternatives are not bigger than the noise (two
   nearly identical programs differed by 0.7 percent). All designs yield the same
   solution.
