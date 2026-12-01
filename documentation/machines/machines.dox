@@ -63,7 +63,7 @@ I used this to configure Peano with Intel's TBB enabled
 source /opt/intel/oneapi/setvars.sh
 module load cuda
 
-./configure CC=icx CXX=icpx LIBS="-ltbb" LDFLAGS="-fsycl -fsycl-targets=nvptx64-nvidia-cuda,spir64 -Xsycl-target-backend=nvptx64-nvidia-cuda --cuda-gpu-arch=sm_80" CXXFLAGS="-O3 -std=c++20 -fsycl -fsycl-targets=nvptx64-nvidia-cuda,spir64 -Xsycl-target-backend=nvptx64-nvidia-cuda --cuda-gpu-arch=sm_80" --with-multithreading=tbb --enable-exahype --enable-blockstructured --enable-loadbalancing --with-gpu=sycl
+./configure CC=icx CXX=icpx LIBS="-ltbb" LDFLAGS="-fsycl -fsycl-targets=nvptx64-nvidia-cuda,spir64 -Xsycl-target-backend=nvptx64-nvidia-cuda --cuda-gpu-arch=sm_80" CXXFLAGS="-xHost -O3 -std=c++20 -fsycl -fsycl-targets=nvptx64-nvidia-cuda,spir64 -Xsycl-target-backend=nvptx64-nvidia-cuda --cuda-gpu-arch=sm_80" --with-multithreading=tbb --enable-exahype --enable-blockstructured --enable-loadbalancing --with-gpu=sycl
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 Codeplay's website has some useful information on compiler flags. Here's
@@ -101,7 +101,7 @@ On SuperMUC-NG Phase 2, we can basically rely on the standard Intel toolchain:
 ~~~~~~~~~~~~~~~~~~~~~~
 module load intel
 module load gcc
-./configure CC=icpx CXX=icpx CXXFLAGS="-Ofast -g -std=c++20 -mtune=native -march=native -fma -fomit-frame-pointer -fiopenmp -Wno-unknown-attributes --gcc-toolchain=/dss/lrzsys/sys/spack/release/24.1.0/opt/x86_64/gcc/13.2.0-gcc-itoa7pi/" LDFLAGS="--gcc-toolchain=/dss/lrzsys/sys/spack/release/24.1.0/opt/x86_64/gcc/13.2.0-gcc-itoa7pi/ -fiopenmp -g" --with-multithreading=omp --enable-exahype --enable-loadbalancing --enable-blockstructured --enable-particles
+./configure CC=icpx CXX=icpx CXXFLAGS="-xHost -Ofast -g -std=c++20 -mtune=native -march=native -fma -fomit-frame-pointer -fiopenmp -Wno-unknown-attributes --gcc-toolchain=/dss/lrzsys/sys/spack/release/24.1.0/opt/x86_64/gcc/13.2.0-gcc-itoa7pi/" LDFLAGS="--gcc-toolchain=/dss/lrzsys/sys/spack/release/24.1.0/opt/x86_64/gcc/13.2.0-gcc-itoa7pi/ -fiopenmp -g" --with-multithreading=omp --enable-exahype --enable-loadbalancing --enable-blockstructured --enable-particles
 ~~~~~~~~~~~~~~~~~~~~~~
 
 
@@ -167,13 +167,13 @@ source [path to oneapi installation]/setvars.sh
 Configuration:
 
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-./configure CC=icx CXX=icpx LIBS="-ltbb" CXXFLAGS="-std=c++20" --with-multithreading=tbb
+./configure CC=icx CXX=icpx LIBS="-ltbb" CXXFLAGS="-xHost -std=c++20" --with-multithreading=tbb
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 With exahype2:
 
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-./configure CC=icx CXX=icpx LIBS="-ltbb" CXXFLAGS="-std=c++20" --with-multithreading=tbb --enable-exahype --enable-blockstructured --enable-loadbalancing
+./configure CC=icx CXX=icpx LIBS="-ltbb" CXXFLAGS="-xHost -std=c++20" --with-multithreading=tbb --enable-exahype --enable-blockstructured --enable-loadbalancing
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 */
