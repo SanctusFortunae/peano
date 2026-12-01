@@ -147,6 +147,8 @@ More info can be found in the FAQs below.
    The implementation file is included by the header, as templates have to be all in header, and their extension is .cpph.
  - Long, self-explaining names (no acronyms)
  - One subdirectory per namespace
+ - Allocate arrays through Peano's memory pool, not through new and delete, see
+   @ref page_conventions_memory_allocation "below".
  
  The @ref page_documentation_home "documentation guidlines are hosted on a separate page". 
 
@@ -170,6 +172,42 @@ FAQs
 
 
 
+
+
+@anchor page_conventions_memory_allocation
+
+## Memory allocation
+
+Arrays of plain data which a code allocates at runtime, i.e. outside of one-off
+setup code, come from Peano's memory pool tarch::memory::MemoryManager. Use
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+double* data = tarch::allocateMemory<double>(count, tarch::MemoryLocation::Heap);
+...
+tarch::freeMemory(data, tarch::MemoryLocation::Heap);
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+instead of `new double[count]` and `delete[]`, or `malloc()` and `free()`. This
+holds for hand-written C++ and for the C++ which Python generators emit.
+
+ - Never mix the two worlds: Releasing pooled data through `delete[]` or
+   `std::free()` corrupts the heap. A smart pointer needs a deleter which calls
+   tarch::freeMemory().
+ - tarch::allocateMemory() returns raw memory. It calls no constructors, and
+   tarch::freeMemory() calls no destructors. Element types which need either
+   keep `new`.
+ - Single objects, standard containers and memory of third-party libraries are
+   not covered. Small arrays of a size which is known at compile time belong on
+   the stack (`std::array`, tarch::la::Vector).
+ - Device code cannot call the host's pool. Device memory comes from
+   tarch::accelerator::GPUMemoryManager.
+ - The pool keeps blocks by their exact size. Check
+   tarch::memory::MemoryManager::getAllocatedMemory() if the size of your
+   arrays changes from call to call.
+
+We follow these rules in new code and in code which we change for another reason.
+The reasons are recorded in the architecture decision records in
+`src/tarch/memory/adrs`.
 
 
 
