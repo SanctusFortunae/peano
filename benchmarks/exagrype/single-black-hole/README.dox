@@ -149,7 +149,7 @@ The following line is what the measurements below used (Intel oneAPI 2024.2 `icp
 ~~~~~~~~~~~~~~~~~~~~~~~
 libtoolize; aclocal; autoconf; autoheader; cp src/config.h.in .; automake --add-missing   # only after a fresh clone
 ./configure CXX=icpx CC=icpx \
-            CXXFLAGS="-g -O3 -qopenmp --std=c++23 -Wno-unknown-attributes -Wno-attributes" \
+            CXXFLAGS="-xHost -g -O3 -qopenmp --std=c++23 -Wno-unknown-attributes -Wno-attributes" \
             LDFLAGS="-qopenmp" \
             --enable-exahype --enable-blockstructured --enable-loadbalancing --enable-exagrype \
             --with-multithreading=omp --with-gsl
