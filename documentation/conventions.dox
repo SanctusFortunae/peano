@@ -206,7 +206,8 @@ tarch::freeMemory(
 __Compute kernels__ (patch and DG kernels, Riemann solvers, reconstruction,
 interpolation and restriction, linear algebra, and what the DSLs generate for them)
 decide themselves how they handle their memory. Without a flag,
-tarch::allocateMemory() allocates through the system.
+tarch::allocateMemory() allocates through the system. The host kernels which
+Peano's DSLs generate have decided to use the pool for their temporaries.
 
  - A pointer is released with the mode of its allocation. Releasing pooled data
    through `delete[]`, `std::free()` or tarch::freeMemory() without the flag corrupts

@@ -30,6 +30,9 @@ ExaHyPE, and the C++ which the Python API generates for the data management.
    `new[]`, `tarch::allocateMemory()` without a mode, or the pool if measurements
    justify it. We do not change them along with the data management.
 
+The generators of host kernels (dslhype, dslhype2) have decided to pool their
+temporaries (ADR 0001).
+
 The default of `tarch::allocateMemory()` is `AllocationMode::Native`, i.e. nothing
 ends up in the pool without saying so.
 

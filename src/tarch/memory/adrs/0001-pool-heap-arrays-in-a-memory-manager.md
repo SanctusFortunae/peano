@@ -56,8 +56,10 @@ separated these two effects.
    what they did before there was a pool (`std::aligned_alloc()` and `std::free()` in
    the host backend, whose files are unchanged). `Recycle` picks the pool and is
    limited to `MemoryLocation::Heap`.
-3. Peano's data management passes `Recycle`. Compute kernels do not: they keep their
-   original code and decide themselves how to handle their memory, now or later.
+3. Peano's data management passes `Recycle`. Compute kernels decide themselves how
+   to handle their memory. The hand-written ones do not pass a mode, i.e. they keep
+   their original behaviour. The host kernels which the DSLs (dslhype, dslhype2)
+   generate pool their temporaries, see below.
 
 ### Who uses the pool
 
@@ -66,7 +68,8 @@ separated these two effects.
 | arrays of cell and face data (the generated data classes, which the observers instantiate) | yes |
 | host arrays of `exahype2::CellData` (observers create one per kernel call)                 | yes |
 | exchange buffers of `STDVectorStackOverSmartPointers`                                     | yes |
-| generated kernels (dslhype, dslhype2), Riemann, reconstruction, interpolation and restriction kernels, `tarch::la` | no, as before |
+| temporaries of the host kernels which dslhype and dslhype2 generate                       | yes                 |
+| hand-written Riemann, reconstruction, interpolation and restriction kernels, `tarch::la`  | no, as before       |
 | `exahype2::CopyCellDataGPU` and `CellDataFlattened`, particle memory pools                | no, as before |
 | single objects, e.g. the tasks which observers create (they need constructors)             | no, as before |
 | device data (`GPUMemoryManager`)                                    | its own pages       |
@@ -78,9 +81,10 @@ through `exahype2::CellData`.
 
 ### Compute kernels
 
-No pool is forced upon them, as the best choice depends on the task graph. In the
-single black hole, we moved the temporaries of the generated kernels to the pool
-(commit `7a8904a7f`, reverted):
+No pool is forced upon them, as the best choice depends on the task graph. The
+generators of host kernels pick the pool: they emit `tarch::allocateMemory()` and
+`tarch::freeMemory()` with `AllocationMode::Recycle`. Code for accelerators uses
+`new[]`. We have decided this twice. What we know from the single black hole:
 
 - The memory footprint does not change, although they account for the most bytes.
 - With the task graph compilers of the time, this cost 2 to 3 percent of the run time
@@ -100,15 +104,17 @@ single black hole, we moved the temporaries of the generated kernels to the pool
   branch), the setup takes 0.572 s per time step, against 0.573 s for the earlier
   program with `new[]` and 0.462 s for the one with pooled temporaries (5
   interleaved runs each). Its solution is bit-identical to the former.
-- Re-applying `7a8904a7f` does not pool the temporaries anymore: it calls
-  `tarch::allocateMemory()` without a mode, which now means the system. A generator
-  has to pass `AllocationMode::Recycle` to allocate and to free. This has not been
-  built or timed.
+- With generators which pass `AllocationMode::Recycle`, the setup takes 0.452 s per
+  time step against 0.573 s with `new[]` (5 interleaved runs each; 0.461 s for the
+  earlier program with pooled temporaries, whose solution is bit-identical). This is
+  why the generators pool: we accept the cost with the older task graphs for it.
 - With 8 trees, the other session has measured that short tasks are 3 to 6 times
   slower with pooled temporaries, mainly due to the pool's lock, although the whole
   time step remained faster. We have not reproduced this.
-- Pooled temporaries change the final snapshot by at most 7e-18 relative to max(1,
-  value). With `-ffp-model=precise -ffp-contract=off` it is bit-identical.
+- Compared with `new[]`, pooled temporaries change the last bits of the results,
+  relative to max(1, value) by at most 7e-18 on the patches along the x-axis, and by
+  at most 2.2e-16 on the whole final snapshot of the one-sweep setup. With
+  `-ffp-model=precise -ffp-contract=off`, the former is bit-identical.
 
 ### Gains
 
