@@ -122,6 +122,43 @@ than glibc in `fusion`.
   contiguous data for batched kernels, but it requires grid entities with persistent
   slots, which that branch's grid engine has and Peano's stacks do not have.
 
+## Ideas for further tuning
+
+Not part of the decision. "Measured" refers to the measurements above.
+
+1. **Allocate less.** The pool removes what glibc loses, not what the code uses. In
+   the AMR case, the pool holds only 8 percent more than the code uses at most. The
+   stage inputs and face updates matter most, so the next lever is the task graph:
+   how long these temporaries live, i.e. over how many traversals.
+2. **Per-thread scratch memory for the generated kernels**, sized once, or arrays on
+   the stack where sizes are compile time constants. This removes the traffic (28 GiB
+   in 13 steps) instead of making it cheaper. `muc/exahype` has tried scratch memory
+   for ADER-DG. Not measured here.
+3. **TwoPunctures** accounts for two thirds of all allocation calls of a run (some 22
+   million, most of them tiny, setup only). Reusing its work arrays targets the setup
+   time. Not measured.
+4. **Many cores.** With 8 threads and 8 trees, 23 percent of the lock acquisitions
+   find the lock taken, but threads wait for less than 2 percent of their time. On a
+   node with many more cores, measure again; then separate locks per size and
+   per-thread caches (prototyped, little gain on 8 cores) may pay off. Per-thread
+   caches must never be destroyed before the static objects, which free memory at
+   shutdown (a prototype ran into a double free this way).
+5. **NUMA.** A recycled block stays on the memory of the socket which touched it
+   first. On multi-socket nodes, free lists per NUMA domain may be needed. The test
+   machine has one socket.
+6. **Trim the pool.** Call `clear()` after the setup or after big mesh changes, or
+   release blocks which have not been used for a while. Umpire's pools coalesce and
+   release memory based on heuristics. A candidate if phases use different sizes.
+7. **Variable sizes** (MPI exchange buffers, GPU batches): measure with several
+   ranks. If the pool grows, round such requests up to size classes, or do not pool
+   them.
+8. **Huge pages** reduce the page faults a lot, but they have not paid off in run
+   time. They may on machines where the TLB limits the kernels.
+9. **Contiguous storage per data type** (`ChunkedMemoryPool` of
+   `muc/exahype-memory-pool`) would give batched kernels contiguous data. It
+   requires persistent slots of the grid entities.
+10. **Statistics**: report `MemoryManager::toString()` at the end of a run.
+
 ## Consequences
 
 - Everything which stems from `tarch::allocateMemory()` has to be released through
