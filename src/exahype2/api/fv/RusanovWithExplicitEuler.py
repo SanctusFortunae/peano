@@ -505,9 +505,6 @@ Patch overlap data
                          peano_project,
                          time_step,
                          add_global_tasks=True):
-        """!
-
-        """
         peano4.api.Logger().log("Create time stepping task graph for Finite Volume scheme over block-structured meshes with Rusanov flux")
 
         self.__add_data_to_repository(peano_project)
@@ -776,24 +773,8 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
         - functor_parameters: the PDE terms that can be used by the solver
         - function: the Python function itself
 
-        TODO: Currently the MLIR types are passed manually here, this should ideally
-        be inferred
-
         """
 
-        #template_parameters = [
-        #    dslhype.SyntaxTree.Argument("NV", dslhype.SyntaxTree.TInteger()),
-        #    dslhype.SyntaxTree.Argument("H", dslhype.SyntaxTree.TInteger()),
-        #    dslhype.SyntaxTree.Argument("NumberOfUnknowns", dslhype.SyntaxTree.TInteger()),
-        #    dslhype.SyntaxTree.Argument("NumberOfAuxiliaryVariables", dslhype.SyntaxTree.TInteger())
-        #]
-        #
-        #functor_parameters = [
-        #    dslhype.SyntaxTree.Argument("flux", dslhype.SyntaxTree.TCustom("const ::exahype2::fv::rusanov::FluxFunctor&"), "(!llvm.ptr, !llvm.ptr, !llvm.ptr, f64, f64, i32, !llvm.ptr) -> ()"),
-        #    dslhype.SyntaxTree.Argument("nonconservativeProduct", dslhype.SyntaxTree.TCustom("const ::exahype2::fv::rusanov::NonconservativeProductFunctor&"), "(!llvm.ptr, !llvm.ptr, !llvm.ptr, !llvm.ptr, f64, f64, i32, !llvm.ptr) -> ()"),
-        #    dslhype.SyntaxTree.Argument("volumetricSource", dslhype.SyntaxTree.TCustom("const ::exahype2::fv::rusanov::VolumetricSourceFunctor&"), "(!llvm.ptr, !llvm.ptr, f64, !llvm.ptr) -> ()"),
-        #    dslhype.SyntaxTree.Argument("maxEigenvalue", dslhype.SyntaxTree.TCustom("const ::exahype2::fv::rusanov::MaxEigenvalueFunctor&"), "(!llvm.ptr, !llvm.ptr, !llvm.ptr, f64, f64, i32, !llvm.ptr) -> ()")
-        #]
         dimensions = exahype2_project._dimensions
         if dimensions == 2:
             time_step_dsl_function = timeStepWithRusanov2D
@@ -829,21 +810,18 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
         temporary_kernels_directory = os.path.join(temporary_output_directory, "kernels")
         kernels_directory = "kernels"
         os.makedirs(temporary_kernels_directory, exist_ok=True)
-        #file_name = 
-        #for file_name in [f"{self._solver.name}_rusanov2d.h", f"{self._solver.name}_rusanov3d.h"]:
+
         file = open(os.path.join(temporary_kernels_directory, f"{self._solver.name}_rusanov{dimensions}d.h"), "w")
         file.write(f"""#pragma once
 {required_includes}\n""")
         file.close()
         
         if stateless_kernel_generated:
-            #for file_name in [f"{self._solver.name}_rusanov2d.cpph", f"{self._solver.name}_rusanov3d.cpph"]:
             file = open(os.path.join(temporary_kernels_directory, f"{self._solver.name}_rusanov{dimensions}d.cpph"), "w")
             file.write(f"""#include "{self._solver.name}_rusanov{dimensions}d.h"\n""")
             file.close()
         
         if non_stateless_kernel_generated or mlir_kernel_generated:
-            #for file_name in [f"{self._solver.name}_rusanov2d.cpp", f"{self._solver.name}_rusanov3d.cpp"]:
             file = open(os.path.join(temporary_kernels_directory, f"{self._solver.name}_rusanov{dimensions}d.cpp"), "w")
             file.write(f"""#include "{self._solver.name}_rusanov{dimensions}d.h"\n""")
             file.close()
