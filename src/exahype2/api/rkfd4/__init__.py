@@ -23,7 +23,7 @@ exahype2.api.rkfd4.CentralDifferencesWithRungeKutta.CentralDifferencesWithRungeK
 Its DSLHyPE kernels reside in @ref exahype2.api.rkfd4.FD4Kernels.
 
 """
-from .CentralDifferencesWithRungeKutta import CentralDifferencesWithRungeKutta
+from .CentralDifferencesWithRungeKutta import CentralDifferencesWithRungeKutta, CentralDifferencesWithRungeKuttaGenerator
 from .SetupSimulationOverRegularGrid import SetupSimulationOverRegularGrid
 from .PlotAsVTKFile import PlotAsVTKFile
 from .WriteCheckpoint import WriteCheckpoint
