@@ -1425,10 +1425,27 @@ class CentralDifferencesWithRungeKuttaGenerator(Solver.NumericalScheme.Numerical
                 file = open(os.path.join(temporary_kernels_directory, f"{self._solver.name}{file_suffix}.cpp"), "w")
                 file.write(f"""#include "{self._solver.name}{file_suffix}.h"\n""")
                 file.close()
+
+        if mlir_kernel_generated and stateless_kernel_generated:
+            dslhype.generate_mlir_function_call_bridges(
+                solver=self._solver,
+                function_map=function_map,
+                pde_terms=self._solver.pde_terms,
+                stateless=True,
+                output_file_name=f"{self._solver.name}_fd4_{dimensions}d",
+                output_directory=temporary_output_directory,)
+
+        if mlir_kernel_generated and non_stateless_kernel_generated:
+            dslhype.generate_mlir_function_call_bridges(
+                solver=self._solver,
+                function_map=function_map,
+                pde_terms=self._solver.pde_terms,
+                stateless=False,
+                output_file_name=f"{self._solver.name}_fd4_{dimensions}d",
+                output_directory=temporary_output_directory,)
+              
         for (function, file_suffix, function_name) in kernels:
             for (target, stateless, language, memory_layout, _) in self._configurations:
-                print (function)
-                print (type(function))
                 cell_data_type = dslhype.construct_cell_data_type(dimensions, target, language, memory_layout)
                 dslhype.translate_dslhype_function(
                     solver=self._solver,
@@ -1486,7 +1503,20 @@ class CentralDifferencesWithRungeKuttaGenerator(Solver.NumericalScheme.Numerical
                 peano4_project.output.makefile.add_h_file(os.path.join(kernels_directory, f"{self._solver.name}{file_suffix}.cpph"))
             if non_stateless_kernel_generated or mlir_kernel_generated:
                 peano4_project.output.makefile.add_cpp_file(os.path.join(kernels_directory, f"{self._solver.name}{file_suffix}.cpp"), generated=True)
-        
+
+        for (target, stateless, language, memory_layout, passes) in self._configurations:
+            if language == OutputLanguage.MLIR:
+                include_pass_used = False
+                for optional_pass in passes:
+                    if isinstance(optional_pass, IncludeMLIRFunctions):
+                        peano4_project.output.makefile.add_mlir_file(os.path.join(kernels_directory, f"{self._solver.name}_fd4_{dimensions}d_{memory_layout.name.lower()}_{target.name.lower()}.mlir"), dslhype.construct_mlir_pipeline(target, passes), optional_pass.input_file)
+                        peano4_project.output.makefile.add_mlir_file(os.path.join(kernels_directory, f"{self._solver.name}_fd4_eigenvalue_{dimensions}d_{memory_layout.name.lower()}_{target.name.lower()}.mlir"), dslhype.construct_mlir_pipeline(target, passes), optional_pass.input_file)
+                        include_pass_used = True
+                        break
+                if not include_pass_used:
+                    peano4_project.output.makefile.add_mlir_file(os.path.join(kernels_directory, f"{self._solver.name}_fd4_{dimensions}d_{memory_layout.name.lower()}_{target.name.lower()}.mlir"), dslhype.construct_mlir_pipeline(target, passes))
+                    peano4_project.output.makefile.add_mlir_file(os.path.join(kernels_directory, f"{self._solver.name}_fd4_eigenvalue_{dimensions}d_{memory_layout.name.lower()}_{target.name.lower()}.mlir"), dslhype.construct_mlir_pipeline(target, passes))
+
         generate_linear_combination_kernel(self._solver.numerical_scheme.kernel_namespace, output_directory)
 
     def __construct_kernel_calls(self):

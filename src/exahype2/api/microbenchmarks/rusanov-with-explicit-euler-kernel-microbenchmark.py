@@ -188,28 +188,30 @@ if args.cpu == True or args.gpu == False:
 
 
 if args.gpu:
-    function_calls += f"""
-    assessKernel(wrapDeviceKernel<
-        cpp::flattened::{solver_name}_timeStepWithRusanovStateless<
-            Abstract{solver_name}
-            >
-        >,
-        "device, AoS, parallel, omp",
-        launchingThreads,
-        0,
-        localPatches
-    );
-    """
-    #function_calls += f"""
-    #assessKernel(wrapMLIRFlattenedDeviceKernel<
-    #    mlir::flattened::{solver_name}_timeStepWithRusanovStateless
-    #    >,
-    #    "device, AoS, parallel, omp",
-    #    launchingThreads,
-    #    0,
-    #    localPatches
-    #);
-    #"""
+    if args.cpp == True or args.mlir == False:
+        function_calls += f"""
+        assessKernel(wrapDeviceKernel<
+            cpp::flattened::{solver_name}_timeStepWithRusanovStateless<
+                Abstract{solver_name}
+                >
+            >,
+            "device, AoS, parallel, omp",
+            launchingThreads,
+            0,
+            localPatches
+        );
+        """
+    if args.mlir == True:
+        function_calls += f"""
+        assessKernel(wrapMLIRFlattenedDeviceKernel<
+            mlir::flattened::{solver_name}_timeStepWithRusanovStateless
+            >,
+            "device, AoS, parallel, omp",
+            launchingThreads,
+            0,
+            localPatches
+        );
+        """
 
 project.mainfile_generator = KernelMicrobenchmarkMain(project, function_calls, addition_includes)
 
@@ -268,8 +270,10 @@ if args.cpu == True or args.gpu == False:
         solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.MLIR, exahype2.api.MemoryLayout.AoS_CellDataNested_TemporariesFlattened, [IncludeMLIRFunctions("euler2d.mlir"), InlineFunctions()]))
         solver_variants.append((exahype2.api.Target.Serial, True, exahype2.api.OutputLanguage.MLIR, exahype2.api.MemoryLayout.AoS_AllFlattened, [IncludeMLIRFunctions("euler2d.mlir"), InlineFunctions()]))
 if args.gpu == True:
-    solver_variants.append((exahype2.api.Target.Accelerator, True, exahype2.api.OutputLanguage.CPP, exahype2.api.MemoryLayout.AoS_AllFlattened, []))
-    #solver_variants.append((exahype2.api.Target.Accelerator, True, exahype2.api.OutputLanguage.MLIR, exahype2.api.MemoryLayout.AoS_AllFlattened, [IncludeMLIRFunctions("euler2d.mlir"), InlineFunctions()]))
+    if args.cpp == True or args.mlir == False:
+        solver_variants.append((exahype2.api.Target.Accelerator, True, exahype2.api.OutputLanguage.CPP, exahype2.api.MemoryLayout.AoS_AllFlattened, []))
+    if args.mlir == True:
+        solver_variants.append((exahype2.api.Target.Accelerator, True, exahype2.api.OutputLanguage.MLIR, exahype2.api.MemoryLayout.AoS_AllFlattened, [IncludeMLIRFunctions("euler2d.mlir"), InlineFunctions()]))
     
 
 thesolver.numerical_scheme._generator = exahype2.api.fv.RusanovWithExplicitEulerGenerator(thesolver, solver_variants)
