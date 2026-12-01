@@ -108,9 +108,10 @@ generators of host kernels pick the pool: they emit `tarch::allocateMemory()` an
   time step against 0.573 s with `new[]` (5 interleaved runs each; 0.461 s for the
   earlier program with pooled temporaries, whose solution is bit-identical). This is
   why the generators pool: we accept the cost with the older task graphs for it.
-- With 8 trees, the other session has measured that short tasks are 3 to 6 times
-  slower with pooled temporaries, mainly due to the pool's lock, although the whole
-  time step remained faster. We have not reproduced this.
+- With 8 trees, pooling remains faster, but gains less (see below). Another session
+  has measured that short tasks get 3 to 6 times slower with pooled temporaries and 8
+  trees, and has attributed much of it to the pool's lock. We have not measured single
+  tasks; for the whole time step, the lock does not matter (see below).
 - Compared with `new[]`, pooled temporaries change the last bits of the results,
   relative to max(1, value) by at most 7e-18 on the patches along the x-axis, and by
   at most 2.2e-16 on the whole final snapshot of the one-sweep setup. With
@@ -152,6 +153,53 @@ For comparison, the previous code with `libtbbmalloc_proxy` preloaded needs 672,
 969 and 4303 MiB in the four cases, i.e. more than the pool. It is 2.5 percent faster
 than glibc in `fusion`.
 
+### Lock-free and per-thread designs
+
+One binary of the one-sweep setup (see above, pooled kernel temporaries) with the host
+pool switchable at start-up; time per step, 5 interleaved runs, and the median of the
+differences to the single lock within each round:
+
+| design                                                       | 1 tree          | 8 trees         |
+|--------------------------------------------------------------|-----------------|-----------------|
+| single lock (committed)                                      | 0.439           | 0.674           |
+| one lock per block size, used blocks in 64 locked parts      | -0.4 percent    | +1.6 percent    |
+| one lock-free stack per size (tagged head), block header     | -1.7 percent    | -1.9 percent    |
+| one pool per thread, block header, blocks return to their owner through a lock-free stack | +38 percent | +8.5 percent |
+
+- The differences of the first two alternatives are not bigger than the noise (two
+  nearly identical programs differed by 0.7 percent). All designs yield the same
+  solution.
+- The single lock is not what costs time: with 8 trees, 13 percent of 3.0 million
+  lock acquisitions find it taken, and all threads together wait 0.43 s (at most
+  0.06 s per thread) in a run of some 12 s with 8 threads.
+- The pool per thread is slower as it recycles blocks later: a thread takes back the
+  blocks which others have freed only once its own list is empty (probable reason).
+  With one tree, it has 34 percent more last-level cache misses and moves some 144
+  instead of 98 GB from and to main memory (VTune, one run each). With 8 trees, it
+  needs 12 percent more memory.
+- A design where each thread keeps what it frees is not an option without a limit:
+  Peano often allocates on one thread and frees on another, i.e. the memory could
+  grow without bounds (the "blowup" of the Hoard paper).
+- The header based designs give up the detection of unknown pointers (but for a magic
+  number) and the bookkeeping which GPUMemoryManager needs, as it cannot put headers
+  into device memory. With the lock-free stack, clear() cannot release blocks while
+  other threads allocate.
+
+We keep the single lock. On nodes with many more threads, measure again; then the
+locks per size are the first candidate, as they keep all checks.
+
+### What costs time with 8 trees
+
+With pooled temporaries, the setup takes 0.635 s per step with 8 trees and 0.418 s
+with one tree (with `new[]` 0.717 and 0.514 s), i.e. pooling gains 11 instead of 19
+percent of the time. Hardware profiles (VTune, one run each) show 20.5 s more CPU
+time with 8 trees: 5.2 s in `memcpy`, mostly in copies which exist with one tree, too
+(reconstruction of the patch with halo, roll over of the faces, projection), and
+some 0.5 s in new merges of faces; slower compute kernels; 1.5 s in the OpenMP
+runtime, of which the pool's lock is some 0.8 s of CPU time. The run moves some 146
+instead of 98 GB from and to main memory with 66 percent more last-level cache
+misses. Why is open; the allocator designs above do not change it.
+
 ### Alternatives
 
 - `MALLOC_ARENA_MAX`: does not help all codes and it is outside of the code.
@@ -178,12 +226,10 @@ Not part of the decision. "Measured" refers to the measurements above.
 3. **TwoPunctures** accounts for two thirds of all allocation calls of a run (some 22
    million, most of them tiny, setup only). Reusing its work arrays targets the setup
    time. Not measured.
-4. **Many cores.** With 8 threads and 8 trees, 23 percent of the lock acquisitions
-   find the lock taken, but threads wait for less than 2 percent of their time. On a
-   node with many more cores, measure again; then separate locks per size and
-   per-thread caches (prototyped, little gain on 8 cores) may pay off. Per-thread
-   caches must never be destroyed before the static objects, which free memory at
-   shutdown (a prototype ran into a double free this way).
+4. **Many cores.** On 8 threads, the lock does not matter (see above). On a node
+   with many more cores, measure again. Per-thread caches must never be destroyed
+   before the static objects, which free memory at shutdown (a prototype ran into a
+   double free this way).
 5. **NUMA.** A recycled block stays on the memory of the socket which touched it
    first. On multi-socket nodes, free lists per NUMA domain may be needed. The test
    machine has one socket.
