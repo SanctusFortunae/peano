@@ -199,6 +199,8 @@ holds for hand-written C++ and for the C++ which Python generators emit.
  - Single objects, standard containers and memory of third-party libraries are
    not covered. Small arrays of a size which is known at compile time belong on
    the stack (`std::array`, tarch::la::Vector).
+ - The temporaries of the kernels which Peano's DSLs generate keep `new[]` and
+   `delete[]`: pooling them costs run time without saving memory.
  - Device code cannot call the host's pool. Device memory comes from
    tarch::accelerator::GPUMemoryManager.
  - The pool keeps blocks by their exact size. Check

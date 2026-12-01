@@ -1,6 +1,6 @@
 # ADR 0001: Pool the heap arrays in tarch::memory::MemoryManager
 
-Status: accepted (tuning in progress)
+Status: accepted
 Date: 2026-12-01
 
 ## Context
@@ -46,19 +46,71 @@ separated these two effects.
    `releasePage()`.
 2. `tarch::allocateMemory()` and `tarch::freeMemory()` serve
    `MemoryLocation::Heap` from the manager.
+3. The temporaries which the kernel generators (dslhype, dslhype2) emit for host
+   kernels keep `new[]` and `delete[]`, see below.
 
 ### How the expensive allocations use the manager
 
 | allocation                                   | how                                                                 |
 |----------------------------------------------|---------------------------------------------------------------------|
 | arrays of cell and face data (generated)     | already call `tarch::allocateMemory()`, no change                   |
-| temporaries of host kernels (dslhype, dslhype2) | the generators emit `tarch::allocateMemory()` instead of `new[]` |
+| temporaries of host kernels (dslhype, dslhype2) | not moved, see below                                           |
 | temporaries of FV and MUSCL-Hancock Riemann loops, I&R kernels | already call `tarch::allocateMemory()` |
 | device data (GPUMemoryManager)               | inherits the bookkeeping                                            |
 
 Not moved: small objects (grid traversal events, MPI requests, control blocks of smart
 pointers), which glibc serves well, and the initial data of TwoPunctures, which is
 setup code. Accelerator kernels keep their allocation.
+
+### The temporaries of the generated kernels
+
+We moved them to the pool (commit `7a8904a7f`) and reverted this. They account for
+the most bytes, but each is released by the thread which allocated it, soon after,
+and glibc handles this well. In the single black hole, moving them
+
+- does not change the memory footprint,
+- costs 2 to 3 percent of the run time of `fusion` and of the run with AMR and load
+  balancing (wall time 23.86 to 24.38 s and 73.7 to 76.1 s). Per-thread caches do
+  not remove the cost in `fusion`, i.e. it is not the lock,
+- changes the final snapshot by at most 7e-18 relative to max(1, value). With
+  `-ffp-model=precise -ffp-contract=off` it is bit-identical, i.e. the compiler
+  contracts the floating-point operations differently.
+
+### Gains
+
+Median of the peak resident memory (MiB) and of the wall time (s), single black hole
+`rk4fd4`, release build with `-xHost`, 8 threads, without `MALLOC_ARENA_MAX`.
+Regular grid: 13 time steps, 5 runs, one tree. AMR: one level, 17 time steps, 3 runs,
+SpreadOut with 8 trees.
+
+| case                                 | before          | pool            |
+|--------------------------------------|-----------------|-----------------|
+| producer-consumer-fusion             | 819 / 12.38     | 629 / 12.06     |
+| fusion                               | 670 / 24.31     | 615 / 23.86     |
+| assembly-concatenation-fusion        | 1431 / 12.01    | 910 / 11.74     |
+| AMR + SpreadOut, producer-consumer-f. | 5088 / 75.9    | 4117 / 73.7     |
+
+(The two series have been measured at different times: compare within a row only.)
+The footprint of the pool varies by a few MiB between runs, the one of glibc by up to
+hundreds of MiB. The wall times of `producer-consumer-fusion` and
+`assembly-concatenation-fusion` jump between two levels on the test laptop
+(about 12 and 15.5 s for one binary), i.e. we claim no speedup for them. With AMR and
+SpreadOut, the pool holds 8 percent more than the code uses at most, in blocks of six
+sizes.
+
+### Tuning which we have tried and not adopted
+
+A prototype with run time switches, 3 runs per setting: bookkeeping of the used blocks
+in 64 separately locked parts; in addition per-thread caches of up to four free blocks
+per size; in addition 2 MiB slabs, or 16 MiB slabs with transparent huge pages. None
+of these lowers the footprint. Huge pages reduce the page faults by a factor of six to
+sixteen, but they cost up to 10 percent more memory and gain no clear run time. The
+other settings gain at most 3 percent (AMR case) and nothing in `fusion`. We keep the
+manager with a single lock.
+
+For comparison, the previous code with `libtbbmalloc_proxy` preloaded needs 672, 643,
+969 and 4303 MiB in the four cases, i.e. more than the pool. It is 2.5 percent faster
+than glibc in `fusion`.
 
 ### Alternatives
 
@@ -82,18 +134,13 @@ setup code. Accelerator kernels keep their allocation.
   it through `tarch::freeMemory()`. The unit tests found it. A comparison of
   allocations and frees file by file does not find such a transfer of ownership.
   There may be further ones in code which no test runs.
-- With pooled kernel temporaries, the compiler contracts the floating-point
-  operations of a kernel differently (inferred): the final snapshot of the single black
-  hole changes by at most 7e-18 relative to max(1, value). With
-  `-ffp-model=precise -ffp-contract=off`, it is bit-identical. The pool without the
-  kernel change reproduces the previous results bit by bit.
 - The manager does not return memory before someone calls `clear()`. Its footprint is
   the sum, over all sizes, of the maximum number of blocks of that size which have
   been in use at the same time. A code whose phases use different sizes holds the
   blocks of all phases.
 - Codes with many different sizes, such as the exchange buffers of
   `STDVectorStackOverSmartPointers` in MPI runs, accumulate blocks of each size.
-  This has not been measured.
+  This has not been measured. (The runs with AMR and SpreadOut use a single rank.)
 - The singleton is never destroyed, as static objects free memory at shutdown.
 - Recycled blocks hold old values, and memory checkers such as valgrind consider
   them initialised, i.e. they do not report reads before writes anymore. (Such a
