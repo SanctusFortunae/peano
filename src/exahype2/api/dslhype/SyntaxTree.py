@@ -3699,15 +3699,33 @@ class MemoryAllocation(Statement):
             self._loop.add_statement(MemoryAllocation(Subscript(self._name, self._loop.get_iteration_variable()), self._type, [self._size], False, False))
             self._loop.close_scope()
     
+    @staticmethod
+    def _cpp_allocation(type_name, size):
+        """!
+        Expression which allocates an array on the host
+
+        Host kernels draw their temporaries from Peano's memory manager (via
+        tarch::allocateMemory()). Code for an accelerator cannot reach it and
+        uses new[].
+
+        @param type_name: str
+          Type of the array entries.
+        @param size: str
+          C++ expression for the number of entries.
+        """
+        if Node.use_accelerator:
+            return f"new {type_name}[{size}]"
+        return f"::tarch::allocateMemory<{type_name}>({size}, ::tarch::MemoryLocation::Heap)"
+
     def print_cpp(self, indent_level=0):
         if len(self._dimensions) == 1:
-            return ' ' * indent_level * Node.spaces_per_tab + f"""{self._type.print_cpp() + "* " if self._specify_type else ""}{self._name.print_cpp()} = new {self._type.print_cpp()}[{self._dimensions[0].print_cpp()}];"""
+            return ' ' * indent_level * Node.spaces_per_tab + f"""{self._type.print_cpp() + "* " if self._specify_type else ""}{self._name.print_cpp()} = {self._cpp_allocation(self._type.print_cpp(), self._dimensions[0].print_cpp())};"""
         else:
             if Node.use_accelerator == False and type(Name.variables[self._name.id]) is not FaceDataBlock:
-                return ' ' * indent_level * Node.spaces_per_tab + f"""{self._type.print_cpp()}** {self._name.print_cpp()} = new {self._type.print_cpp()}*[{self._dimensions[-1].print_cpp()}];
+                return ' ' * indent_level * Node.spaces_per_tab + f"""{self._type.print_cpp()}** {self._name.print_cpp()} = {self._cpp_allocation(self._type.print_cpp() + "*", self._dimensions[-1].print_cpp())};
 {self._loop.print_cpp(indent_level)}"""
             else:
-                return ' ' * indent_level * Node.spaces_per_tab + f"""{self._type.print_cpp()}* {self._name.print_cpp()} = new {self._type.print_cpp()}[{(self._size * self._dimensions[-1]).print_cpp()}];"""
+                return ' ' * indent_level * Node.spaces_per_tab + f"""{self._type.print_cpp()}* {self._name.print_cpp()} = {self._cpp_allocation(self._type.print_cpp(), (self._size * self._dimensions[-1]).print_cpp())};"""
 
         
     def print_omp(self, indent_level=0):
@@ -3985,15 +4003,23 @@ class MemoryDeallocation(Statement):
             self._loop.add_statement(MemoryDeallocation(MemoryAllocation(Subscript(self._name, self._loop.get_iteration_variable()), None, [size], False, False)))
             self._loop.close_scope()
 
+    def _cpp_deallocation(self):
+        """!
+        Counterpart of MemoryAllocation._cpp_allocation()
+        """
+        if Node.use_accelerator:
+            return f"delete[] {self._name.print_cpp()};"
+        return f"::tarch::freeMemory({self._name.print_cpp()}, ::tarch::MemoryLocation::Heap);"
+
     def print_cpp(self, indent_level=0):
         if len(self._dimensions) == 1:
-            return ' ' * indent_level * Node.spaces_per_tab + f"""delete[] {self._name.print_cpp()};"""
+            return ' ' * indent_level * Node.spaces_per_tab + self._cpp_deallocation()
         else:
             if Node.use_accelerator == False and type(Name.variables[self._name.id]) is not FaceDataBlock:
                 return f"""{self._loop.print_cpp(indent_level)}
-{' ' * indent_level * Node.spaces_per_tab}delete[] {self._name.print_cpp()};"""
+{' ' * indent_level * Node.spaces_per_tab}{self._cpp_deallocation()}"""
             else:
-                return f"""{' ' * indent_level * Node.spaces_per_tab}delete[] {self._name.print_cpp()};"""
+                return f"""{' ' * indent_level * Node.spaces_per_tab}{self._cpp_deallocation()}"""
 
     def print_omp(self, indent_level=0):
         if Node.use_accelerator == False:
