@@ -80,6 +80,17 @@ void tarch::memory::tests::MemoryManagerTest::testAlignmentAndPadding() {
   validateEquals(manager.getUsedMemory(), static_cast<std::size_t>(AlignmentOnHeap));
   manager.free(data, 0);
 
+  #if PeanoDebug >= 1
+  // A recycled page does not hold its old values anymore
+  void* poisoned = manager.allocateRawData(1, 0);
+  validate(poisoned == data);
+  static_cast<unsigned char*>(poisoned)[0] = 0;
+  manager.free(poisoned, 0);
+  poisoned = manager.allocateRawData(1, 0);
+  validate(static_cast<unsigned char*>(poisoned)[0] == 0xFF);
+  manager.free(poisoned, 0);
+  #endif
+
   // Same size after padding, i.e. the page is recycled
   void* again = manager.allocateRawData(AlignmentOnHeap, 0);
   validate(again == data);

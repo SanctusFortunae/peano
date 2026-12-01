@@ -80,7 +80,12 @@ void tarch::memory::MemoryManager::returnPage(void* page, DeviceKey device) {
 }
 
 void* tarch::memory::MemoryManager::allocateRawData(std::size_t size, int device) {
-  return grabPage(tarch::padSizeToAlignment(size, AlignmentOnHeap), device);
+  const std::size_t pageSize = tarch::padSizeToAlignment(size, AlignmentOnHeap);
+  void*             result   = grabPage(pageSize, device);
+  #if PeanoDebug >= 1
+  std::memset(result, 0xFF, pageSize);
+  #endif
+  return result;
 }
 
 void tarch::memory::MemoryManager::free(void* pointer, int device) {

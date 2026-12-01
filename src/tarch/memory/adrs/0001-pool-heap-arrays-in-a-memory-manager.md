@@ -95,4 +95,9 @@ setup code. Accelerator kernels keep their allocation.
   `STDVectorStackOverSmartPointers` in MPI runs, accumulate blocks of each size.
   This has not been measured.
 - The singleton is never destroyed, as static objects free memory at shutdown.
+- Recycled blocks hold old values, and memory checkers such as valgrind consider
+  them initialised, i.e. they do not report reads before writes anymore. (Such a
+  report has found a bug in the Finite Volume schemes, see
+  `exahype2/api/fv/adrs/0003-roll-over-is-part-of-the-projection.md`.) Debug builds
+  (`PeanoDebug>=1`) hence fill each block with NaN when they hand it out.
 - A single lock protects the manager.

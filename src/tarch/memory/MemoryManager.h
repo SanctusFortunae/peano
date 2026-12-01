@@ -156,6 +156,13 @@ class tarch::memory::MemoryManager {
      * allocated before. If this is not successful, it acquires new data and
      * then hands out this new data. The data is not initialised.
      *
+     * In builds with PeanoDebug>=1, we fill the data with ones bit by bit, i.e.
+     * every floating-point value is not a number. Tools such as valgrind do not
+     * recognise that code reads a recycled page before it writes to it, as the
+     * page has been written to before. With the poisoned data, such a bug shows
+     * up. We do this in this routine only, as the pages of a subclass may not
+     * be accessible from the host.
+     *
      * We round size up to the next multiple of AlignmentOnHeap, and all
      * results are aligned accordingly. We never hand out a block which is
      * bigger than that: Most Peano codes work with rather regular chunks of
