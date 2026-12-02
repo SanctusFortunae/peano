@@ -54,7 +54,7 @@ which the other one uses), with eX and eY the positions of the events in the eve
 | X acts on | Y acts on | data of | condition |
 |---|---|---|---|
 | any entity, main thread | any | any | eX < eY: X has finished before Y's event is invoked |
-| entity e | entity e | e | eX <= eY: the tasks of an entity follow each other |
+| entity e | entity e | e | eX < eY, or eX = eY for a first event: the tasks of an entity follow each other. Peano invokes the action sets in reverse order in the last events, i.e. there the later task is spawned first |
 | face/vertex, first touch | cell | face/vertex | the first task of a cell depends on the first tasks of its faces and vertices |
 | vertex, first touch | face | vertex | the same for the vertices of a face |
 | cell | face/vertex, last touch | face/vertex | the cell announces its tasks to the faces and vertices around it (`around`) |
@@ -68,23 +68,29 @@ action set (dynamic mesh refinement).
 
 ### Removal of consumers
 
-The consumer of a split task A disappears if
+The consumer of a split task A disappears unless a follower of A is a mesh task which is not split
+(it runs on the main thread and would not wait for the tasks of A). Several followers are allowed.
+Each inherits the wrappers of A, i.e. its tasks depend on the numbers of A.
 
-- every follower of A is split or acts in global events only, and
-- no follower has an action set on the main thread whose footprint conflicts with A.
-
-Several followers are allowed. Each inherits the wrappers of A, i.e. its tasks depend on the numbers
-of A. Face and vertex conflicts with later tasks no longer keep a consumer. They are handled
-below.
+If a later task has an event on the main thread whose footprint conflicts with A (e.g. the
+interpolation of the hanging faces of the next Runge-Kutta stage, which writes the face data that the
+reconstruction of this stage reads in a task), the two form a non-fusable pair, and the traversal of A
+ends with a barrier. No consumer traversal is needed.
 
 ### What FuseSteps sees
 
-Producers get a narrowed view:
+The rules of FuseSteps describe the sequential execution of the events. They do not hold for
+producers, whose events spawn asynchronous tasks: Either the task dependencies realise all data
+dependencies of a pair of producers within one traversal (compatible pair), or the event order cannot
+make the pair safe either. Concatenation therefore hands FuseSteps a view of the producers:
 
-- A producer whose ancestors are all producers and compatible with it has no first event.
-- A producer whose descendants are all producers and compatible with it has no last event.
-- A face or vertex submodel is not declared at all if every two tasks that use it, one of them writing,
-  form a compatible ancestor-descendant pair of producers.
+- A producer without consumers among its ancestors has no first event, one without consumers among
+  its descendants has no last event.
+- Every incompatible ancestor-descendant pair of producers is non-fusable.
+- A face or vertex submodel which no global task uses is hidden if this lets at least one compatible
+  pair share a traversal. Every other pair which FuseSteps would have seen conflicting on it (including
+  independent tasks, without the face/vertex-only exception for related pairs) becomes non-fusable,
+  i.e. the fusion keeps it apart as it did before.
 
 Once `FuseSteps` has fused, the steps get back the original data: each submodel which was
 hidden is declared with the merged access of the tasks of the step in their order.
@@ -104,16 +110,49 @@ The producers no longer leave the waiting to consumers. A barrier action set wai
 - in the last traversal of the graph, which also hands all task numbers back
   (`TaskEnumerator::reset()` in `unprepareTraversal()`),
 - in a traversal holding a producer whose consumer is gone and which spawns face or vertex tasks,
-  which writes face or vertex data used by a later traversal, or which is followed by a global task.
+  which uses face or vertex data in conflict with a later traversal, whose data a main-thread event of
+  a later task uses, or which is followed by a global task.
+
+The task labels of a traversal are loaded only if a producer depends on carried numbers or a consumer
+waits for them, and stored only if a later traversal of the graph loads them. Otherwise, they are
+`TEMPORARY`: Peano relays stored data strictly from one traversal to the next, i.e. labels which nobody
+loads must not be stored.
 
 A barrier never costs a mesh traversal. Peano exchanges face and vertex data between trees when
 it stores them. The tasks of entities along a tree boundary or a resolution transition are
 waited for right after their spawn (enclave tasking, `SpawnTaskActionSet._wait_if_skeleton()`),
 i.e. the data are final when they are sent.
 
+### Changes of the solvers
+
+Two tasks act in `touchCellFirstTime()` although they follow a task acting in `touchCellLastTime()` on
+the same cell data, i.e. they could never share its traversal:
+
+- The dynamic mesh refinement evaluates its criterion in `touchCellLastTime()`
+  (`DynamicMeshRefinement.CRITERION_OPERATION`) and may run in background tasks
+  (`RefinementControl::addCommand()` locks). Its member `_localRefinementControl`, which tasks
+  then use, is covered by the wait in `endTraversal()` of each wrapper that uses non-static attributes.
+- The Runge-Kutta schemes compute and reduce the maximum eigenvalue in `touchCellLastTime()`
+  (`ComputeMaxEigenvalue.OPERATION`, `ReduceMaxEigenvalue.OPERATION`), after the projection of the
+  solution onto the faces.
+
 ## Consequences
 
-- Fill in once implemented: traversals per time step, runtimes.
+- Mesh traversals per time step of the single black hole (`benchmarks/exagrype/single-black-hole`):
+
+  | compiler | FV | RK4 FD4 |
+  |---|---|---|
+  | `fusion` | 3 | 10 |
+  | `producer-consumer-fusion` | 4 | 19 |
+  | `assembly-concatenation-fusion` before | 7 | 22 |
+  | `assembly-concatenation-fusion` | 1 | 4 |
+
+  The Runge-Kutta scheme needs one traversal per stage: the reconstruction of a stage reads the
+  faces which the neighbouring cells project onto in the stage before.
+- `assembly-fusion` (no concatenation) needs one more traversal (FV 8, RK4 28), as the dynamic mesh
+  refinement is now split into producer and consumer. `fusion` and the producer-consumer compilers
+  are unchanged.
+- Runtimes: see the measurements below (to be filled in).
 - A task fused behind other tasks no longer sees their results through the event order, but
   through the task dependencies. The footprints are found by searching for names in the source.
   An action set that reaches data through other names (helper functions, global variables) is

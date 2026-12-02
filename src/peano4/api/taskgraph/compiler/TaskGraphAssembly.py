@@ -244,6 +244,7 @@ def _translate(
         )
     else:
         steps = Sequential.translate(assembly.result, identifier, peano_project)
+    assembly.order_action_sets(steps)
     assembly.restore_hidden_data(steps)
     assembly.add_labels_to_steps(steps)
     assembly.tell_wrappers_their_traversals(steps)
@@ -950,6 +951,78 @@ class _Assembly:
             result.append(tasks)
         return result
 
+    def order_action_sets(self, steps: List["peano4.api.solversteps.Step"]):
+        """!
+
+        Order the action sets of each traversal such that tasks of the same event see each other
+
+        Peano invokes the action sets of a traversal in their order in the first events, and in
+        reverse order in the last events. If a task Y depends on its ancestor X in the same
+        last event (EventFootprints.Verdict.order is BACKWARD), the action sets of Y have to
+        precede those of X, so that the task of X is spawned before the one of Y. The
+        action sets of a task stay together and in their order. Among the remaining
+        freedom, the order of the fusion is kept.
+
+        """
+        if not self.concatenate:
+            return
+        task_of_producer = {
+            producer: task for task, producer in self._producer_of_task.items()
+        }
+        task_of_action_set = {
+            id(action_set): task
+            for task in self.result.tasks
+            for action_set in task.action_sets
+        }
+        for step in steps:
+            blocks: List[Tuple[Optional[Task], list]] = []
+            for action_set in step.action_sets:
+                owner = task_of_action_set.get(id(action_set))
+                if blocks and blocks[-1][0] is owner:
+                    blocks[-1][1].append(action_set)
+                else:
+                    blocks.append((owner, [action_set]))
+            originals = {
+                index: task_of_producer.get(owner)
+                for index, (owner, _) in enumerate(blocks)
+            }
+            before = {index: set() for index in range(len(blocks))}
+            backward = False
+            for i, x in originals.items():
+                for j, y in originals.items():
+                    if x is None or y is None or x is y:
+                        continue
+                    if x not in self._cached_ancestors(y):
+                        continue
+                    order = self._verdict(x, y).order
+                    if order == EventFootprints.BACKWARD:
+                        before[i].add(j)
+                        backward = True
+                    elif order == EventFootprints.FORWARD:
+                        before[j].add(i)
+            if not backward:
+                continue
+            owners = [owner for owner, _ in blocks if owner is not None]
+            assert len(owners) == len(
+                set(owners)
+            ), f"The action sets of a task are not contiguous in step {step.name}"
+            ordered_blocks = []
+            emitted = set()
+            while len(ordered_blocks) < len(blocks):
+                ready = [
+                    index
+                    for index in range(len(blocks))
+                    if index not in emitted and before[index] <= emitted
+                ]
+                assert (
+                    ready
+                ), f"No order of the action sets of step {step.name} lets all tasks of an event see each other"
+                emitted.add(ready[0])
+                ordered_blocks.append(blocks[ready[0]])
+            step.action_sets[:] = [
+                action_set for _, action_sets in ordered_blocks for action_set in action_sets
+            ]
+
     def restore_hidden_data(self, steps: List["peano4.api.solversteps.Step"]):
         """!
 
@@ -996,7 +1069,7 @@ class _Assembly:
                 for action_set in step.action_sets
                 if isinstance(action_set, SpawnTaskActionSet)
             ]
-            peers = {id(wrapper) for wrapper in wrappers}
+            peers = {id(wrapper): position for position, wrapper in enumerate(wrappers)}
             for wrapper in wrappers:
                 wrapper.traversal_peers = peers
                 wrapper.around_sources = [

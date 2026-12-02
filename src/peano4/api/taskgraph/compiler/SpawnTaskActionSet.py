@@ -66,6 +66,13 @@ _EVENT_OF = {
 }
 
 
+_LAST_EVENTS = {
+    Task.TraversalEvent.CELL_LAST,
+    Task.TraversalEvent.FACE_LAST,
+    Task.TraversalEvent.VERTEX_LAST,
+}
+
+
 def event_of(kind: str, which: str) -> "Task.TraversalEvent":
     """! The event in which the first or the last task of an entity is spawned"""
     return _EVENT_OF[(kind, which)]
@@ -187,7 +194,8 @@ class SpawnTaskActionSet(ActionSet):
         self.earlier = list(earlier)
         self.needs_around = dict(needs_around)
         self.task = task
-        self.traversal_peers: set = set()
+        self.traversal_peers: Dict[int, int] = {}
+        """! Ids of the wrappers of the same traversal, mapped onto their position within the step"""
         """! Ids of the wrappers within the same mesh traversal, set after the fusion"""
         self.around_sources: List["SpawnTaskActionSet"] = []
         """! Wrappers of earlier tasks whose cell tasks the last tasks of faces and vertices wait for"""
@@ -237,8 +245,9 @@ class SpawnTaskActionSet(ActionSet):
 
         @param at_event: Task.TraversalEvent or None
           The event in which the dependency is assembled. Wrappers of the same traversal
-          whose task on the entity (first or last, see which) belongs to a later event are
-          skipped: their task has not been spawned yet
+          whose task on the entity (first or last, see which) belongs to a later event, or to
+          the same last event, are skipped: their task has not been spawned yet. Peano invokes
+          the action sets of a traversal in reverse order in the last events
           (@ref src/peano4/api/taskgraph/adrs/0004-concatenation-realises-data-dependencies-in-one-traversal.md).
 
         """
@@ -247,8 +256,9 @@ class SpawnTaskActionSet(ActionSet):
             wrappers = [
                 wrapper
                 for wrapper in wrappers
-                if id(wrapper) not in self.traversal_peers
-                or event_of(kind, which) <= at_event
+                if wrapper is self
+                or id(wrapper) not in self.traversal_peers
+                or self._spawned_before(wrapper, event_of(kind, which), at_event)
             ]
         if scope == "ancestors":
             wrappers = [
@@ -257,6 +267,23 @@ class SpawnTaskActionSet(ActionSet):
         elif scope == "own":
             wrappers = [wrapper for wrapper in wrappers if wrapper.task is self.task]
         return [wrapper for wrapper in reversed(wrappers) if kind in wrapper.attributes]
+
+    def _spawned_before(self, peer, event, at_event) -> bool:
+        """!
+
+        Has the peer of the same traversal spawned its task of event when this wrapper is in at_event?
+
+        Peano invokes the action sets in their order within the step in the first events
+        and in reverse order in the last events.
+
+        """
+        if event != at_event:
+            return event < at_event
+        position_of_peer = self.traversal_peers[id(peer)]
+        position = self.traversal_peers[id(self)]
+        if event in _LAST_EVENTS:
+            return position_of_peer > position
+        return position_of_peer < position
 
     def _latest(
         self,

@@ -21,19 +21,6 @@ class ReduceMaxEigenvalue(AbstractRKFD4ActionSet):
 
     """
 
-    OPERATION = peano4.api.solversteps.ActionSet.OPERATION_TOUCH_CELL_LAST_TIME
-    """!
-
-    The event in which the action set acts on a cell
-
-    The last touch of the cell: The projection of the solution onto the faces, which
-    the eigenvalue follows, acts in touchCellLastTime(). The task graph assembly
-    with concatenation can only let a task follow it within the same traversal if
-    the task acts in the same event or a later one
-    (@ref src/peano4/api/taskgraph/adrs/0004-concatenation-realises-data-dependencies-in-one-traversal.md).
-
-    """
-
     def __init__(self, solver, guard):
         """!
 
@@ -42,7 +29,7 @@ class ReduceMaxEigenvalue(AbstractRKFD4ActionSet):
           with adaptive time stepping as numerical scheme.
 
         @param guard: str
-          C++ boolean expression, evaluated per cell in touchCellLastTime.
+          C++ boolean expression, evaluated per cell in touchCellFirstTime.
           Has to match the guard of exahype2.api.rkfd4.actionsets.ComputeMaxEigenvalue.
 
         """
@@ -52,7 +39,7 @@ class ReduceMaxEigenvalue(AbstractRKFD4ActionSet):
     def get_body_of_operation(self, operation_name):
         if (
             operation_name
-            != self.OPERATION
+            != peano4.api.solversteps.ActionSet.OPERATION_TOUCH_CELL_FIRST_TIME
         ):
             return ""
         instance = self._solver.get_name_of_global_instance()
@@ -63,7 +50,7 @@ class ReduceMaxEigenvalue(AbstractRKFD4ActionSet):
     def get_guard_of_operation(self, operation_name):
         if (
             operation_name
-            == self.OPERATION
+            == peano4.api.solversteps.ActionSet.OPERATION_TOUCH_CELL_FIRST_TIME
         ):
             return self.guard
         return "true"

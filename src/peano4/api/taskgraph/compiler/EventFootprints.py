@@ -221,11 +221,22 @@ class Verdict:
     @param reason: str
       Why not, if not compatible.
 
+    @param order: str or None
+      FORWARD if Y has to follow X in the action sets of a shared traversal, BACKWARD if
+      it has to precede X, None if the order does not matter. Peano invokes the action
+      sets in their order in the first events and in reverse order in the last events, i.e.
+      a conflict in the same first event needs FORWARD, one in the same last event BACKWARD.
+
     """
 
     compatible: bool
     around: FrozenSet[str] = frozenset()
     reason: str = ""
+    order: Optional[str] = None
+
+
+FORWARD = "forward"
+BACKWARD = "backward"
 
 
 def _expressible(x: EventUse, y: EventUse, use_x: DataUse, use_y: DataUse) -> Tuple[bool, Optional[str]]:
@@ -247,7 +258,8 @@ def _expressible(x: EventUse, y: EventUse, use_x: DataUse, use_y: DataUse) -> Tu
         return False, None
     kind = use_x.kind
     if x.entity == y.entity == kind:
-        # Tasks of one entity follow each other
+        # Tasks of one entity follow each other. Within the same event, the order of the
+        # action sets in the traversal matters (order_within_event())
         return x.event <= y.event, None
     if x.entity == kind and x.event in _FIRST_EVENTS and kind in LOWER_ENTITIES[y.entity]:
         # The tasks of an entity wait for the first tasks of its faces and vertices
@@ -272,6 +284,7 @@ def compare(x_uses: List[EventUse], y_uses: List[EventUse]) -> Verdict:
 
     """
     around = set()
+    orders = set()
     for x in x_uses:
         for y in y_uses:
             if x.entity == GLOBAL or y.entity == GLOBAL:
@@ -285,7 +298,14 @@ def compare(x_uses: List[EventUse], y_uses: List[EventUse]) -> Verdict:
                     )
                 if wait_around is not None:
                     around.add(wait_around)
-    return Verdict(True, frozenset(around))
+                if x.event == y.event:
+                    orders.add(FORWARD if x.event in _FIRST_EVENTS else BACKWARD)
+    if len(orders) > 1:
+        return Verdict(
+            False,
+            reason="the tasks conflict in a first and in a last event, i.e. no order of their action sets fits",
+        )
+    return Verdict(True, frozenset(around), order=next(iter(orders), None))
 
 
 def face_or_vertex_conflict(x_uses: List[EventUse], y_uses: List[EventUse]) -> bool:

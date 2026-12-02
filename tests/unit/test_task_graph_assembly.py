@@ -992,3 +992,52 @@ def test_two_cells_which_share_face_data_do_not_share_a_traversal():
     assert not _consumers(steps)
     # Without consumer, the cell tasks of the writer finish with its traversal
     assert _barriers(steps[0])
+
+
+def _last_event_pair():
+    """! Y reads in touchCellLastTime() what X writes in touchCellLastTime()"""
+    Access = Task.DataAccess
+    cells = _data("C")
+    x = _task("X", {Operation.OPERATION_TOUCH_CELL_LAST_TIME: "x(fineGridCellC);"})
+    x.use_cell(cells, Access.READ_AND_WRITE)
+    y = _task("Y", {Operation.OPERATION_TOUCH_CELL_LAST_TIME: "y(fineGridCellC);"})
+    y.use_cell(cells, Access.READ_AND_WRITE)
+    return x, y
+
+
+def test_a_task_which_follows_in_the_same_last_event_precedes_in_the_traversal():
+    x, y = _last_event_pair()
+    (step,) = _fused(_chain(x, y))
+    wrappers = [a for a in step.action_sets if isinstance(a, SpawnTaskActionSet)]
+    # Peano invokes the action sets in reverse order in the last events: Y has to come first
+    assert [w.task.name for w in wrappers] == ["Y", "X"]
+    y_wrapper, x_wrapper = wrappers
+    code = _code(y_wrapper, Operation.OPERATION_TOUCH_CELL_LAST_TIME)
+    x_last = x_wrapper.attributes[TaskGraphAssembly.CELL].last
+    assert x_last[0].upper() + x_last[1:] in code
+
+
+def test_a_task_which_follows_in_the_same_first_event_follows_in_the_traversal():
+    Access = Task.DataAccess
+    cells = _data("C")
+    x = _task("X", {Operation.OPERATION_TOUCH_CELL_FIRST_TIME: "x(fineGridCellC);"})
+    x.use_cell(cells, Access.READ_AND_WRITE)
+    y = _task("Y", {Operation.OPERATION_TOUCH_CELL_FIRST_TIME: "y(fineGridCellC);"})
+    y.use_cell(cells, Access.READ_AND_WRITE)
+    (step,) = _fused(_chain(x, y))
+    wrappers = [a for a in step.action_sets if isinstance(a, SpawnTaskActionSet)]
+    assert [w.task.name for w in wrappers] == ["X", "Y"]
+
+
+def test_tasks_which_conflict_in_a_first_and_a_last_event_do_not_share_a_traversal():
+    Access = Task.DataAccess
+    cells = _data("C")
+    bodies = {
+        Operation.OPERATION_TOUCH_CELL_FIRST_TIME: "a(fineGridCellC);",
+        Operation.OPERATION_TOUCH_CELL_LAST_TIME: "b(fineGridCellC);",
+    }
+    x = _task("X", bodies)
+    x.use_cell(cells, Access.READ_AND_WRITE)
+    y = _task("Y", bodies)
+    y.use_cell(cells, Access.READ_AND_WRITE)
+    assert len(_fused(_chain(x, y))) == 2
