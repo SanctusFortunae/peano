@@ -840,3 +840,155 @@ def test_no_barrier_before_the_end_of_the_traversal_is_needed_anymore():
     wrapper = _wrapper_of(_task("Mesh", SIX_EVENTS))
     assert _code(wrapper, Operation.OPERATION_END_TRAVERSAL) == ""
     assert wrapper.get_attributes() == ""
+
+
+class PatchWithSmartPointer:
+    """! Stands in for a generator which holds the data via a smart pointer"""
+
+
+def _data(name):
+    submodel = _submodel(name)
+    submodel.generator = PatchWithSmartPointer()
+    return submodel
+
+
+def _fused(graph):
+    return TaskGraphAssembly.translate_with_concatenation_and_fusion(
+        graph, "Probe", None
+    )
+
+
+def _graph(*tasks):
+    graph = Graph()
+    for task in tasks:
+        graph.add_task(task)
+    return graph
+
+
+def _finite_volume_like_tasks():
+    """! Reconstruct, update and project as the explicit Finite Volumes do: one traversal is possible"""
+    Access = Task.DataAccess
+    solution, halo, update, faces, face_update = (
+        _data("Q"),
+        _data("QWithHalo"),
+        _data("QNew"),
+        _data("QFace"),
+        _data("QFaceUpdate"),
+    )
+    reconstruct = _task(
+        "Reconstruct",
+        {
+            Operation.OPERATION_TOUCH_CELL_FIRST_TIME: "reconstruct(fineGridCellQ, fineGridFacesQFace, fineGridCellQWithHalo);"
+        },
+    )
+    reconstruct.use_cell(solution, Access.READ_AND_WRITE)
+    reconstruct.use_cell(halo, Access.WRITE)
+    reconstruct.use_face(faces, Access.READ_AND_WRITE)
+    update_cell = _task(
+        "Update",
+        {
+            Operation.OPERATION_TOUCH_CELL_FIRST_TIME: "update(fineGridCellQWithHalo, fineGridCellQNew);"
+        },
+    )
+    update_cell.use_cell(halo, Access.READ_AND_DISCARD)
+    update_cell.use_cell(update, Access.WRITE)
+    project = _task(
+        "Project",
+        {
+            Operation.OPERATION_TOUCH_FACE_FIRST_TIME: "clear(fineGridFaceQFaceUpdate);",
+            Operation.OPERATION_TOUCH_CELL_LAST_TIME: "project(fineGridCellQNew, fineGridFacesQFaceUpdate);",
+            Operation.OPERATION_TOUCH_FACE_LAST_TIME: "rollOver(fineGridFaceQFaceUpdate, fineGridFaceQFace);",
+        },
+    )
+    project.use_cell(update, Access.READ_AND_WRITE)
+    project.use_face(face_update, Access.TEMPORARY)
+    project.use_face(faces, Access.READ_AND_WRITE)
+    update_cell.add_dependency(reconstruct)
+    project.add_dependency(update_cell)
+    return reconstruct, update_cell, project
+
+
+def test_a_finite_volume_like_time_step_needs_one_traversal():
+    steps = _fused(_graph(*_finite_volume_like_tasks()))
+    assert len(steps) == 1
+    assert not _consumers(steps)
+    (barrier,) = _barriers(steps[0])
+    assert barrier.release_numbers
+
+
+def test_fusion_without_concatenation_is_not_affected():
+    # The other compilers keep their traversals: consumers and the event order of the sequential execution
+    steps = TaskGraphAssembly.translate_with_fusion(
+        _graph(*_finite_volume_like_tasks()), "Probe", None
+    )
+    assert len(steps) > 1
+    assert _consumers(steps)
+    assert not any(_barriers(step) for step in steps)
+
+
+def test_the_fused_traversal_declares_the_data_of_the_tasks():
+    reconstruct, update_cell, project = _finite_volume_like_tasks()
+    (step,) = _fused(_graph(reconstruct, update_cell, project))
+    faces = {submodel.name: access for submodel, access in step.face_data_access.items()}
+    # The face data are hidden from the fusion and restored afterwards
+    assert faces["QFace"] == Task.DataAccess.READ_AND_WRITE
+    assert faces["QFaceUpdate"] == Task.DataAccess.TEMPORARY
+    cells = {submodel.name: access for submodel, access in step.cell_data_access.items()}
+    assert cells["Q"] == Task.DataAccess.READ_AND_WRITE
+    # Written by the update and consumed within the traversal
+    assert cells["QWithHalo"] == Task.DataAccess.TEMPORARY
+
+
+def test_the_roll_over_waits_for_the_cells_around_the_face():
+    steps = _fused(_graph(*_finite_volume_like_tasks()))
+    wrappers = {w.task.name: w for w in _wrappers(steps)}
+    project = wrappers["Project"]
+    around_tasks = {source.task.name for source in project.around_sources}
+    # The reconstruction reads the faces which the roll over writes
+    assert "Reconstruct" in around_tasks
+    around = wrappers["Reconstruct"].attributes[TaskGraphAssembly.FACE].around
+    code = _code(project, Operation.OPERATION_TOUCH_FACE_LAST_TIME)
+    assert f"get{around[0].upper()}{around[1:]}(i)" in code
+
+
+def test_no_task_waits_for_a_later_event_of_its_traversal():
+    steps = _fused(_graph(*_finite_volume_like_tasks()))
+    wrappers = {w.task.name: w for w in _wrappers(steps)}
+    # The update acts in touchCellFirstTime(), the projection in touchCellLastTime(): the first
+    # task of the update must not wait for the last task of the projection, which does not exist yet
+    code = _code(wrappers["Update"], Operation.OPERATION_TOUCH_CELL_FIRST_TIME)
+    project_last = wrappers["Project"].attributes[TaskGraphAssembly.CELL].last
+    assert project_last[0].upper() + project_last[1:] not in code
+
+
+def test_independent_tasks_which_conflict_on_face_data_do_not_share_a_traversal():
+    Access = Task.DataAccess
+    faces = _data("F")
+    writer = _task(
+        "Writer", {Operation.OPERATION_TOUCH_CELL_FIRST_TIME: "w(fineGridFacesF);"}
+    )
+    writer.use_face(faces, Access.READ_AND_WRITE)
+    reader = _task(
+        "Reader", {Operation.OPERATION_TOUCH_CELL_FIRST_TIME: "r(fineGridFacesF);"}
+    )
+    reader.use_face(faces, Access.READ_AND_WRITE)
+    assert len(_fused(_graph(writer, reader))) == 2
+
+
+def test_two_cells_which_share_face_data_do_not_share_a_traversal():
+    # A cell task cannot wait for the cell tasks of its neighbours: one traversal per stage
+    Access = Task.DataAccess
+    faces = _data("F")
+    writer = _task(
+        "Writer", {Operation.OPERATION_TOUCH_CELL_LAST_TIME: "w(fineGridFacesF);"}
+    )
+    writer.use_face(faces, Access.READ_AND_WRITE)
+    reader = _task(
+        "Reader", {Operation.OPERATION_TOUCH_CELL_FIRST_TIME: "r(fineGridFacesF);"}
+    )
+    reader.use_face(faces, Access.READ_AND_WRITE)
+    steps = _fused(_chain(writer, reader))
+    assert len(steps) == 2
+    assert not _consumers(steps)
+    # Without consumer, the cell tasks of the writer finish with its traversal
+    assert _barriers(steps[0])
