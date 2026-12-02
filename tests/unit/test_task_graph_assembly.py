@@ -715,7 +715,7 @@ def _submodel(name):
     return _Submodel(name)
 
 
-def test_a_consumer_stays_if_a_main_thread_action_set_of_a_follower_uses_its_data():
+def test_a_main_thread_action_set_of_a_follower_which_uses_the_data_gets_a_traversal_of_its_own():
     faces = _submodel("Q")
     first = _cell_task("First")
     first.use_face(faces, Task.DataAccess.READ_AND_WRITE)
@@ -728,7 +728,10 @@ def test_a_consumer_stays_if_a_main_thread_action_set_of_a_follower_uses_its_dat
             may_run_in_task=False,
         )
     )
-    assert "Probe_First_Consumer" in _names(_concatenated(_chain(first, second)))
+    steps = _concatenated(_chain(first, second))
+    assert _names(steps) == ["Probe_First_Producer", "Probe_Second_Producer"]
+    # The interpolation does not wait for the tasks of the first task: they finish with the traversal
+    assert _barriers(steps[0])
 
 
 def test_a_main_thread_action_set_of_a_follower_which_does_not_use_the_data_keeps_no_consumer():

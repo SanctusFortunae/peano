@@ -180,20 +180,27 @@ def _translate(
     ## Concatenation
 
     The consumer of task A waits for the tasks of A. With concatenation, the consumer disappears
-    if this wait can be a dependency: The task numbers of A stay in the task labels, the
-    tasks of the follower B of A depend on them, and the consumer of the last task of the chain
-    waits for the numbers of the whole chain. A consumer is removed if A has exactly one follower
-    B, B is split, B has no action set which runs on the main thread and acts on the mesh
-    (it would not wait for A), and none of the tasks that follow A uses a face or vertex submodel
-    in conflict with A: Such a follower has to wait for the tasks of the neighbouring cells, and these
-    are not known to the entities. A follower which is not split (a global task, the dynamic mesh refinement,
-    the load balancing) always sees the consumer, i.e. a barrier. The decision is autonomous. The labels
-    of a step that holds a producer which depends on a removed consumer are READ_AND_WRITE,
-    as they carry the numbers.
+    if this wait can be a dependency: The task numbers of A stay in the task labels, and the
+    tasks of the followers of A depend on them. A consumer is removed unless a follower of A
+    is a mesh task which is not split (it runs on the main thread and would not wait). Several
+    followers are fine. If a main-thread event of a later task uses data of A, the two never share
+    a traversal, and the traversal of A ends with a barrier.
 
-    The cell tasks of a time step then form one task graph over several mesh traversals. Face and vertex
-    tasks (and cell tasks of tasks that write face and vertex data) finish with the traversal, as Peano exchanges
-    their data between the trees when the traversal terminates.
+    Concatenation decides per pair of tasks whether their data dependencies can be task
+    dependencies within one traversal
+    (@ref peano4.api.taskgraph.compiler.EventFootprints.compare()). Where they can, the
+    fusion sees producers without first or last event and without the face and vertex data
+    which only such pairs share. The original data are restored once the steps exist. Within
+    a traversal, a task never waits for a task whose event comes later, and the last tasks of
+    faces and vertices wait for the cell tasks of earlier tasks around them. Instead of consumer
+    traversals, barriers (@ref peano4.api.taskgraph.compiler.TaskAssemblyBarrierActionSet)
+    wait for all tasks in endTraversal(): in the last traversal of the graph, and wherever face or
+    vertex tasks run, face or vertex data are used by later traversals, or global tasks follow.
+    Labels which no later traversal loads are TEMPORARY. See
+    @ref src/peano4/api/taskgraph/adrs/0004-concatenation-realises-data-dependencies-in-one-traversal.md
+
+    The tasks of a time step then form one task graph over as few mesh traversals as the event
+    order permits, e.g. one for the explicit Finite Volume time step.
 
     @param graph: peano4.api.taskgraph.Graph
       The task graph to compile. Assumed to be acyclic.
@@ -681,6 +688,7 @@ class _Assembly:
         self._verdicts: Dict[Tuple[Task, Task], "EventFootprints.Verdict"] = {}
         self._ancestor_cache: Dict[Task, List[Task]] = {}
         self._stripped: Dict[Task, Dict[object, Tuple[str, "Task.DataAccess"]]] = {}
+        self._main_thread_hazards: List[Tuple[Task, Task]] = []
 
     def _create_labels(self):
         for kind, name in (
@@ -785,6 +793,10 @@ class _Assembly:
                 self.result.add_task(consumer)
                 self.producer_consumer_pairs.append((producer, consumer))
         self._add_hazard_pairs(ordered)
+        self.hazard_pairs += [
+            (self._producer_of_task[task], self._producer_of_task[descendant])
+            for task, descendant in self._main_thread_hazards
+        ]
         if self.concatenate:
             self._prepare_fusion_view(ordered)
 
@@ -793,12 +805,16 @@ class _Assembly:
 
         Narrow the events and hide the data of the producers whose dependencies are task dependencies
 
-        FuseSteps applies the rules of the sequential execution of the events. A producer whose
-        dependencies on its ancestors are all realised by task dependencies within one traversal
-        has no first event as far as the fusion is concerned, and one whose followers all are of
-        this kind has no last event. A face or vertex submodel is hidden from the fusion if every
-        two tasks that use it, one of them writing, form such a pair. The steps get the hidden
-        data back after the fusion (restore_hidden_data()).
+        FuseSteps applies the rules of the sequential execution of the events. These rules do
+        not hold for producers, whose tasks run asynchronously: Either the task dependencies
+        realise the data dependencies between two producers within one traversal
+        (compatible pair), or the two must not share a traversal at all (non-fusable pair). A
+        producer without consumers among its ancestors has no first event as far as the
+        fusion is concerned, and one without consumers among its descendants has no last event. A face or vertex submodel is hidden from the fusion if some
+        two tasks that use it, one of them writing, form such a pair. All other pairs which
+        conflict on it become non-fusable pairs, i.e. the fusion keeps them apart as it would
+        have done because of the data. The steps get the hidden data back after the fusion
+        (restore_hidden_data()).
         @ref src/peano4/api/taskgraph/adrs/0004-concatenation-realises-data-dependencies-in-one-traversal.md
 
         """
@@ -833,14 +849,24 @@ class _Assembly:
             if task not in consumers and not task.entity.is_global
         ]
         for task in mesh_tasks:
-            task.narrow_first = all(
-                compatible(ancestor, task) for ancestor in ancestors_in_result(task)
-            )
-            task.narrow_last = all(
-                compatible(task, other)
+            ancestors = [
+                ancestor
+                for ancestor in ancestors_in_result(task)
+                if not ancestor.entity.is_global
+            ]
+            descendants = [
+                other
                 for other in self.result.tasks
-                if task in ancestors_in_result(other)
-            )
+                if task in ancestors_in_result(other) and not other.entity.is_global
+            ]
+            task.narrow_first = not any(ancestor in consumers for ancestor in ancestors)
+            task.narrow_last = not any(other in consumers for other in descendants)
+            # Asynchronous tasks which the task dependencies cannot order within a traversal must not share it
+            self.hazard_pairs += [
+                (ancestor, task)
+                for ancestor in ancestors
+                if ancestor not in consumers and not compatible(ancestor, task)
+            ]
 
         def related_and_compatible(a: Task, b: Task) -> bool:
             if a in ancestors_in_result(b):
@@ -850,6 +876,12 @@ class _Assembly:
             return False
 
         writing = (Task.DataAccess.WRITE, Task.DataAccess.READ_AND_WRITE)
+        Event = Task.TraversalEvent
+        events_of_kind = {
+            FACE: {Event.FACE_FIRST, Event.FACE_LAST},
+            VERTEX: {Event.VERTEX_FIRST, Event.VERTEX_LAST},
+        }
+        global_tasks = [task for task in self.result.tasks if task.entity.is_global]
         for kind, data_attribute, access_attribute in (
             (FACE, "face_data", "face_data_access"),
             (VERTEX, "vertex_data", "vertex_data_access"),
@@ -860,15 +892,38 @@ class _Assembly:
                     if access != Task.DataAccess.TEMPORARY:
                         users.setdefault(submodel, []).append(task)
             for submodel, tasks in users.items():
-                pairs = [
+                if any(
+                    submodel in getattr(task, access_attribute) for task in global_tasks
+                ):
+                    continue
+
+                def conflicts_for_fusion(a: Task, b: Task) -> bool:
+                    # What FuseSteps._have_conflicting_data() would see for this submodel
+                    if not (
+                        getattr(a, access_attribute)[submodel] in writing
+                        or getattr(b, access_attribute)[submodel] in writing
+                    ):
+                        return False
+                    for earlier, later in ((a, b), (b, a)):
+                        if earlier in ancestors_in_result(later):
+                            return not earlier.events <= events_of_kind[kind]
+                    return True
+
+                hazards = [
                     (a, b)
                     for index, a in enumerate(tasks)
                     for b in tasks[index + 1 :]
-                    if getattr(a, access_attribute)[submodel] in writing
-                    or getattr(b, access_attribute)[submodel] in writing
+                    if conflicts_for_fusion(a, b) and not related_and_compatible(a, b)
                 ]
-                if not pairs or not all(related_and_compatible(a, b) for a, b in pairs):
+                if len(hazards) == sum(
+                    1
+                    for index, a in enumerate(tasks)
+                    for b in tasks[index + 1 :]
+                    if conflicts_for_fusion(a, b)
+                ):
+                    # Nothing to gain
                     continue
+                self.hazard_pairs += hazards
                 for task in tasks:
                     self._stripped.setdefault(task, {})[submodel] = (
                         kind,
@@ -968,6 +1023,7 @@ class _Assembly:
           - which uses face or vertex data in conflict with a task of a later traversal (the tasks
             of the later task wait for the tasks of the same entity only, not for those of the
             neighbouring cells),
+          - whose data a main-thread event of a later task uses (the two never share a traversal),
         - or if it holds a global task which depends on such a producer.
 
         """
@@ -1004,6 +1060,12 @@ class _Assembly:
                     if task in self._cached_ancestors(other)
                 ):
                     needs_barrier = True
+                for earlier, descendant in self._main_thread_hazards:
+                    if earlier is task:
+                        assert (
+                            step_of_task.get(descendant) != index
+                        ), f"{descendant.name} uses data of {task.name} on the main thread within the same traversal"
+                        needs_barrier = True
                 if task.entity.is_global and any(
                     ancestor in self._removed for ancestor in self._cached_ancestors(task)
                 ):
@@ -1167,12 +1229,17 @@ class _Assembly:
             ):
                 # A mesh task on the main thread has to see the outcome of the tasks
                 continue
-            if any(
-                EventFootprints.main_thread_conflict(self._uses[task], self._uses[d])
-                for d in ordered
-                if d in self._wrappers_of_task and task in self._cached_ancestors(d)
-            ):
-                continue
+            # A main-thread event of a later task which uses the data must not share the traversal, and the
+            # traversal of the task ends with a barrier (add_barriers())
+            for descendant in ordered:
+                if (
+                    descendant in self._wrappers_of_task
+                    and task in self._cached_ancestors(descendant)
+                    and EventFootprints.main_thread_conflict(
+                        self._uses[task], self._uses[descendant]
+                    )
+                ):
+                    self._main_thread_hazards.append((task, descendant))
             self._removed.add(task)
             for follower in split_followers:
                 self._inherited[follower] += [
