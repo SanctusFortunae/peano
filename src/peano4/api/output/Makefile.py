@@ -454,10 +454,15 @@ the SISC paper
            by the cleaning routines 'distclean' or 'maintainer-clean' of the Makefile.
         """
         mlir_prefix = filename.rsplit(".", 1)[0]
-        assert (isinstance(external_mlir_file, str))
-        cleaned_mlir_file = external_mlir_file.split(".")[0] + "_clean.mlir"
+
+        if external_mlir_file is not None:
+            assert (isinstance(external_mlir_file, str))
+            cleaned_mlir_file = external_mlir_file.split(".")[0] + "_clean.mlir"
+            self.cleaned_mlir_files.add(cleaned_mlir_file)
+        else:
+            cleaned_mlir_file = None
+        
         self.mlir_dict[mlir_prefix] = (pipeline, cleaned_mlir_file)
-        self.cleaned_mlir_files.add(cleaned_mlir_file)
 
     def remove_mlir_file(self, filename):
         mlir_prefix = filename.rsplit(".", 1)[0]

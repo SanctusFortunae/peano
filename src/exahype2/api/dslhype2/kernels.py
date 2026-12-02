@@ -152,7 +152,7 @@ def translate_dslhype_function(
         file.close()
 
 
-def generate_mlir_function_call_bridges(solver: Solver, function_map: dict[dslhype.Name, dslhype.TFunction], pde_terms: list[PDETerm], stateless: bool, output_file_name: str, dimensions: int, output_directory: str = "."):
+def generate_mlir_function_call_bridges(solver: Solver, function_map: dict[dslhype.Name, dslhype.TFunction], pde_terms: list[PDETerm], stateless: bool, output_file_name: str, dimensions: int = 3, output_directory: str = "."):
         cpp_printer = dslhype.CPPPrinter(4)
         external_functions: list[dslhype.Argument] = []
         for functor_name, functor_type in function_map.items():
@@ -323,9 +323,9 @@ def construct_mlir_pipeline(target: Target, passes: list[MLIRPass]) -> str:
 
     if len(optional_passes_in_order) == 0:
         if target == Target.Serial:
-            return "mlir-opt --pass-pipeline=\"builtin.module(inline,canonicalize,cse,loop-invariant-code-motion,canonicalize,cse,loop-invariant-code-motion,cse,canonicalize,expand-strided-metadata,fold-memref-alias-ops,lower-affine,finalize-memref-to-llvm,loop-invariant-code-motion,canonicalize,cse,finalize-memref-to-llvm,convert-scf-to-cf,convert-openmp-to-llvm,convert-math-to-llvm,convert-func-to-llvm,reconcile-unrealized-casts,canonicalize,cse)\" $<"
+            return "mlir-opt --pass-pipeline=\"builtin.module(inline,canonicalize,cse,loop-invariant-code-motion,canonicalize,cse,loop-invariant-code-motion,cse,canonicalize,expand-strided-metadata,fold-memref-alias-ops,finalize-memref-to-llvm,loop-invariant-code-motion,canonicalize,cse,finalize-memref-to-llvm,convert-scf-to-cf,convert-openmp-to-llvm,convert-math-to-llvm,convert-func-to-llvm,reconcile-unrealized-casts,canonicalize,cse)\" $<"
         elif target == Target.Accelerator:
-            return "xdsl-opt -p 'include-mlir-functions{mlir-file=\"euler_clean.mlir\" filename-being-modified=\"$<\"}' $< | mlir-opt --pass-pipeline=\"builtin.module(lower-affine,inline)\" | dslhype-opt --pass-pipeline=\"builtin.module(canonicalize,cse,loop-invariant-code-motion,inline,expand-strided-metadata,fold-memref-alias-ops,symbol-dce,canonicalize,func.func(gpu-map-parallel-loops),convert-parallel-loops-to-gpu,fold-memref-alias-ops,lower-affine,gpu-kernel-outlining,func.func(gpu-async-region),canonicalize,convert-arith-to-llvm{index-bitwidth=64},convert-scf-to-cf,convert-cf-to-llvm{index-bitwidth=64},nvvm-attach-target{chip=sm_90},gpu.module(inline,convert-gpu-to-nvvm,canonicalize,cse),gpu-to-llvm,gpu-module-to-binary,finalize-memref-to-llvm{index-bitwidth=64},reconcile-unrealized-casts)\""
+            return "xdsl-opt -p 'include-mlir-functions{mlir-file=\"euler_clean.mlir\" filename-being-modified=\"$<\"}' $< | mlir-opt --pass-pipeline=\"builtin.module(lower-affine,inline)\" | dslhype-opt --pass-pipeline=\"builtin.module(canonicalize,cse,loop-invariant-code-motion,inline,expand-strided-metadata,fold-memref-alias-ops,symbol-dce,canonicalize,func.func(gpu-map-parallel-loops),convert-parallel-loops-to-gpu,fold-memref-alias-ops,gpu-kernel-outlining,func.func(gpu-async-region),canonicalize,convert-arith-to-llvm{index-bitwidth=64},convert-scf-to-cf,convert-cf-to-llvm{index-bitwidth=64},nvvm-attach-target{chip=sm_90},gpu.module(inline,convert-gpu-to-nvvm,canonicalize,cse),gpu-to-llvm,gpu-module-to-binary,finalize-memref-to-llvm{index-bitwidth=64},reconcile-unrealized-casts)\""
     else:
         currently_using_xdsl = xdsl_pass_map[type(optional_passes_in_order[0])]
         for optional_pass in optional_passes_in_order:
@@ -346,4 +346,4 @@ def construct_mlir_pipeline(target: Target, passes: list[MLIRPass]) -> str:
                 pipeline_command = f"{pipeline_command} | xdsl-opt -p '{",".join([str(optional_pass) for optional_pass in pass_group[1]])}'"
             else:
                 pipeline_command = f"{pipeline_command} | mlir-opt --pass-pipeline=\"builtin.module({",".join([str(optional_pass) for optional_pass in pass_group[1]])})\""
-        return f"{pipeline_command} | mlir-opt --pass-pipeline=\"builtin.module(inline,canonicalize,cse,loop-invariant-code-motion,canonicalize,cse,loop-invariant-code-motion,cse,canonicalize,expand-strided-metadata,fold-memref-alias-ops,lower-affine,finalize-memref-to-llvm,loop-invariant-code-motion,canonicalize,cse,finalize-memref-to-llvm,convert-scf-to-cf,convert-openmp-to-llvm,convert-math-to-llvm,convert-func-to-llvm,reconcile-unrealized-casts,canonicalize,cse)\" "
+        return f"{pipeline_command} | mlir-opt --pass-pipeline=\"builtin.module(inline,canonicalize,cse,loop-invariant-code-motion,canonicalize,cse,loop-invariant-code-motion,cse,canonicalize,expand-strided-metadata,fold-memref-alias-ops,finalize-memref-to-llvm,loop-invariant-code-motion,canonicalize,cse,finalize-memref-to-llvm,convert-scf-to-cf,convert-openmp-to-llvm,convert-math-to-llvm,convert-func-to-llvm,reconcile-unrealized-casts,canonicalize,cse)\" "
