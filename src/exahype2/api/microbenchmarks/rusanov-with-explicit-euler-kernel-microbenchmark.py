@@ -107,42 +107,42 @@ if args.cpu == True or args.gpu == False:
             localPatches
         );
         """
-        function_calls += f"""
-        assessKernel(wrapFlattenedHostKernel<
-            cpp::cell_data_flattened_temporaries_nested::{solver_name}_timeStepWithRusanovStateless<
-                Abstract{solver_name}
-                >
-            >,
-            "host, AoS_CellDataFlattened_TemporariesNested, serial, cpp, stateless",
-            launchingThreads,
-            ::tarch::accelerator::Device::HostDevice,
-            localPatches
-        );
-        """
-        function_calls += f"""
-        assessKernel(wrapHostKernel<
-            cpp::cell_data_nested_temporaries_flattened::{solver_name}_timeStepWithRusanovStateless<
-                Abstract{solver_name}
-                >
-            >,
-            "host, AoS_CellDataNested_TemporariesFlattened, serial, cpp, stateless",
-            launchingThreads,
-            ::tarch::accelerator::Device::HostDevice,
-            localPatches
-        );
-        """
-        function_calls += f"""
-        assessKernel(wrapFlattenedHostKernel<
-            cpp::flattened::{solver_name}_timeStepWithRusanovStateless<
-                Abstract{solver_name}
-                >
-            >,
-            "host, AoSFlattened, serial, cpp, stateless",
-            launchingThreads,
-            ::tarch::accelerator::Device::HostDevice,
-            localPatches
-        );
-        """
+#        function_calls += f"""
+#        assessKernel(wrapFlattenedHostKernel<
+#            cpp::cell_data_flattened_temporaries_nested::{solver_name}_timeStepWithRusanovStateless<
+#                Abstract{solver_name}
+#                >
+#            >,
+#            "host, AoS_CellDataFlattened_TemporariesNested, serial, cpp, stateless",
+#            launchingThreads,
+#            ::tarch::accelerator::Device::HostDevice,
+#            localPatches
+#        );
+#        """
+#        function_calls += f"""
+#        assessKernel(wrapHostKernel<
+#            cpp::cell_data_nested_temporaries_flattened::{solver_name}_timeStepWithRusanovStateless<
+#                Abstract{solver_name}
+#                >
+#            >,
+#            "host, AoS_CellDataNested_TemporariesFlattened, serial, cpp, stateless",
+#            launchingThreads,
+#            ::tarch::accelerator::Device::HostDevice,
+#            localPatches
+#        );
+#        """
+#        function_calls += f"""
+#        assessKernel(wrapFlattenedHostKernel<
+#            cpp::flattened::{solver_name}_timeStepWithRusanovStateless<
+#                Abstract{solver_name}
+#                >
+#            >,
+#            "host, AoSFlattened, serial, cpp, stateless",
+#            launchingThreads,
+#            ::tarch::accelerator::Device::HostDevice,
+#            localPatches
+#        );
+#        """
     if args.mlir:
         function_calls += f"""
         assessKernel(wrapMLIRNestedHostKernel<
@@ -154,36 +154,36 @@ if args.cpu == True or args.gpu == False:
             localPatches
         );
         """
-        function_calls += f"""
-        assessKernel(wrapMLIRFlattenedHostKernel<
-            mlir::cell_data_flattened_temporaries_nested::{solver_name}_timeStepWithRusanovStateless
-            >,
-            "host, AoS_CellDataFlattened_TemporariesNested, serial, mlir, stateless",
-            launchingThreads,
-            ::tarch::accelerator::Device::HostDevice,
-            localPatches
-        );
-        """
-        function_calls += f"""
-        assessKernel(wrapMLIRNestedHostKernel<
-            mlir::cell_data_nested_temporaries_flattened::{solver_name}_timeStepWithRusanovStateless
-            >,
-            "host, AoS_CellDataNested_TemporariesFlattened, serial, mlir, stateless",
-            launchingThreads,
-            ::tarch::accelerator::Device::HostDevice,
-            localPatches
-        );
-        """
-        function_calls += f"""
-        assessKernel(wrapMLIRFlattenedHostKernel<
-            mlir::flattened::{solver_name}_timeStepWithRusanovStateless
-            >,
-            "host, AoSFlattened, serial, mlir, stateless",
-            launchingThreads,
-            ::tarch::accelerator::Device::HostDevice,
-            localPatches
-        );
-        """
+#        function_calls += f"""
+#        assessKernel(wrapMLIRFlattenedHostKernel<
+#            mlir::cell_data_flattened_temporaries_nested::{solver_name}_timeStepWithRusanovStateless
+#            >,
+#            "host, AoS_CellDataFlattened_TemporariesNested, serial, mlir, stateless",
+#            launchingThreads,
+#            ::tarch::accelerator::Device::HostDevice,
+#            localPatches
+#        );
+#        """
+#        function_calls += f"""
+#        assessKernel(wrapMLIRNestedHostKernel<
+#            mlir::cell_data_nested_temporaries_flattened::{solver_name}_timeStepWithRusanovStateless
+#            >,
+#            "host, AoS_CellDataNested_TemporariesFlattened, serial, mlir, stateless",
+#            launchingThreads,
+#            ::tarch::accelerator::Device::HostDevice,
+#            localPatches
+#        );
+#        """
+#        function_calls += f"""
+#        assessKernel(wrapMLIRFlattenedHostKernel<
+#            mlir::flattened::{solver_name}_timeStepWithRusanovStateless
+#            >,
+#            "host, AoSFlattened, serial, mlir, stateless",
+#            launchingThreads,
+#            ::tarch::accelerator::Device::HostDevice,
+#            localPatches
+#        );
+#        """
     
 
 

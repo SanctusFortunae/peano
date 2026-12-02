@@ -121,6 +121,7 @@ namespace exahype2 {
       for (int d=0; d<3; d++) {
         result(d) += index(d) * volumeSize(d);
       }
+      std::cout << toString(result) << std::endl;
       return result;
     }
 
