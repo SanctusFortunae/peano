@@ -90,7 +90,7 @@ struct {{NAMESPACE | join("::")}}::{{CLASSNAME}} {
     /**
      * Create new instance
      *
-     * The routine allocates new data on the heap via tarch::allocateMemory()
+     * The routine allocates new data via tarch::allocateMemory() from the memory pool
      * and stores the outcome within the value pointer.
      */
     {{CLASSNAME}}();
