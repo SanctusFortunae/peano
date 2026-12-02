@@ -30,12 +30,12 @@ from .SpawnTaskActionSet import (
     SpawnTaskActionSet,
 )
 from .ValidateTaskGraph import (
-    MARKS_OF_EVENTS,
     derive_marks_and_events,
-    events_of_action_set,
     validate,
 )
 from .WaitForTasksActionSet import WaitForTasksActionSet
+from .TaskAssemblyBarrierActionSet import TaskAssemblyBarrierActionSet
+from . import EventFootprints
 
 PRODUCER_SUFFIX = " Producer"
 CONSUMER_SUFFIX = " Consumer"
@@ -237,7 +237,10 @@ def _translate(
         )
     else:
         steps = Sequential.translate(assembly.result, identifier, peano_project)
+    assembly.restore_hidden_data(steps)
     assembly.add_labels_to_steps(steps)
+    assembly.tell_wrappers_their_traversals(steps)
+    assembly.add_barriers(steps)
     return steps
 
 
@@ -251,7 +254,23 @@ class _ProducerTask(Task):
     treat the producer as if it acted in these events, too, and not fuse it with the tasks
     that it can be fused with.
 
+    With concatenation, the first and the last event can be narrowed: A producer
+    which only depends on tasks that it can share a traversal with
+    (@ref peano4.api.taskgraph.compiler.EventFootprints.compare()) has no first event as far as
+    the fusion is concerned, and one which only has such followers has no last event.
+
     """
+
+    narrow_first = False
+    narrow_last = False
+
+    @property
+    def first_event(self):
+        return None if self.narrow_first else Task.first_event.fget(self)
+
+    @property
+    def last_event(self):
+        return None if self.narrow_last else Task.last_event.fget(self)
 
     def _derived(self):
         key = tuple(id(action_set) for action_set in self.action_sets)
@@ -372,7 +391,7 @@ def _enumerators_used_by(task: Task, task_body: str) -> Tuple[List[str], List[st
     return faces, vertices
 
 
-def _warn_about_unsafe_task(task: Task, action_set, task_body: str):
+def _warn_about_unsafe_task(task: Task, action_set, task_body: str) -> bool:
     """!
 
     Issue the warnings about task bodies which might not be safe
@@ -381,6 +400,13 @@ def _warn_about_unsafe_task(task: Task, action_set, task_body: str):
     held via a smart pointer is copied, and writes are lost. We do not inspect
     the code but only search the text for the names.
     @ref peano4.api.taskgraph.compiler.CellTaskProducerConsumer._warn_about_unsafe_task()
+
+    The tasks might also use non-static attributes of the action set object,
+    which Peano destroys after the traversal. We do not warn about these, but
+    the wrapper waits for all tasks in endTraversal().
+
+    @return bool
+      True if the tasks use non-static attributes of the action set.
 
     """
     logger = peano4.api.Logger()
@@ -422,12 +448,10 @@ def _warn_about_unsafe_task(task: Task, action_set, task_body: str):
                         f"via a smart pointer, i.e. the copies are deep and all writes are lost. "
                         + _SMART_POINTER_HINT
                     )
-    for attribute_name in _non_static_attribute_names(action_set.get_attributes()):
-        if re.search(rf"\b{attribute_name}\b", task_body):
-            logger.warn_and_confirm(
-                f"The touch task of {description} might use the non-static attribute {attribute_name}. The task then "
-                f"accesses an action set object which is destroyed after the producer's mesh traversal."
-            )
+    return any(
+        re.search(rf"\b{attribute_name}\b", task_body)
+        for attribute_name in _non_static_attribute_names(action_set.get_attributes())
+    )
 
 
 MERGE_NAME_SEPARATOR = " to "
@@ -586,27 +610,6 @@ def _merge_tasks_sharing_temporary_data(graph: Graph) -> Graph:
     return result
 
 
-def _has_main_thread_mesh_events(
-    task: Task, wrappers: List[SpawnTaskActionSet]
-) -> bool:
-    """!
-
-    True if an action set of the task acts on the mesh and is not wrapped
-
-    It runs on the main thread and would not wait for the tasks of the task in front, which a concatenation
-    leaves running.
-
-    """
-    wrapped = {id(wrapper.action_set) for wrapper in wrappers}
-    for action_set in task.action_sets:
-        if id(action_set) in wrapped:
-            continue
-        for operation in events_of_action_set(action_set):
-            if MARKS_OF_EVENTS[operation].mesh_marks:
-                return True
-    return False
-
-
 def _conflict_on_shared_data(first: Task, second: Task) -> bool:
     """!
 
@@ -674,6 +677,10 @@ class _Assembly:
         self._wrappers_of_task: Dict[Task, List[SpawnTaskActionSet]] = {}
         self._consumer_of_task: Dict[Task, Task] = {}
         self._producer_of_task: Dict[Task, Task] = {}
+        self._uses: Dict[Task, list] = {}
+        self._verdicts: Dict[Tuple[Task, Task], "EventFootprints.Verdict"] = {}
+        self._ancestor_cache: Dict[Task, List[Task]] = {}
+        self._stripped: Dict[Task, Dict[object, Tuple[str, "Task.DataAccess"]]] = {}
 
     def _create_labels(self):
         for kind, name in (
@@ -693,6 +700,40 @@ class _Assembly:
                     result.append(ancestor)
         return result
 
+    def _cached_ancestors(self, task: Task) -> List[Task]:
+        if task not in self._ancestor_cache:
+            self._ancestor_cache[task] = self._ancestors(task)
+        return self._ancestor_cache[task]
+
+    def _verdict(self, earlier: Task, later: Task) -> "EventFootprints.Verdict":
+        """!
+
+        Can later share a traversal with its ancestor earlier, i.e. can all data dependencies be task dependencies?
+
+        Global tasks do not act on the mesh and are always compatible.
+
+        """
+        if earlier.entity.is_global or later.entity.is_global:
+            return EventFootprints.Verdict(True)
+        key = (earlier, later)
+        if key not in self._verdicts:
+            self._verdicts[key] = EventFootprints.compare(
+                self._uses[earlier], self._uses[later]
+            )
+        return self._verdicts[key]
+
+    def _around_needed_by_descendants(self, task: Task, ordered: List[Task]) -> set:
+        """! Entities on which the last tasks of a later task wait for the cell tasks of task"""
+        result = set()
+        if not self.concatenate:
+            return result
+        for other in ordered:
+            if task in self._cached_ancestors(other):
+                verdict = self._verdict(task, other)
+                if verdict.compatible:
+                    result |= set(verdict.around)
+        return result
+
     def build(self):
         self._create_labels()
         ordered = self.graph.ordered_tasks()
@@ -706,9 +747,14 @@ class _Assembly:
                     f"Warning: Task {task.name} is not split into a producer and a consumer task, as {reason}.",
                     peano4.api.LoggerPrintOption.ALWAYS_PRINT,
                 )
+        self._split = split
+        for task in ordered:
+            self._uses[task] = EventFootprints.event_uses(
+                task, _is_spawnable, task in split
+            )
 
         for task in ordered:
-            producer = _copy_task(task, _ProducerTask if task in split else None)
+            producer = _copy_task(task, _ProducerTask)
             self._producer_of_task[task] = producer
             if task in split:
                 producer.name = f"{task.name}{PRODUCER_SUFFIX}"
@@ -739,6 +785,243 @@ class _Assembly:
                 self.result.add_task(consumer)
                 self.producer_consumer_pairs.append((producer, consumer))
         self._add_hazard_pairs(ordered)
+        if self.concatenate:
+            self._prepare_fusion_view(ordered)
+
+    def _prepare_fusion_view(self, ordered: List[Task]):
+        """!
+
+        Narrow the events and hide the data of the producers whose dependencies are task dependencies
+
+        FuseSteps applies the rules of the sequential execution of the events. A producer whose
+        dependencies on its ancestors are all realised by task dependencies within one traversal
+        has no first event as far as the fusion is concerned, and one whose followers all are of
+        this kind has no last event. A face or vertex submodel is hidden from the fusion if every
+        two tasks that use it, one of them writing, form such a pair. The steps get the hidden
+        data back after the fusion (restore_hidden_data()).
+        @ref src/peano4/api/taskgraph/adrs/0004-concatenation-realises-data-dependencies-in-one-traversal.md
+
+        """
+        task_of_producer = {
+            producer: task for task, producer in self._producer_of_task.items()
+        }
+        consumers = set(self._consumer_of_task.values())
+
+        result_ancestors: Dict[Task, set] = {}
+
+        def ancestors_in_result(task: Task) -> set:
+            if task not in result_ancestors:
+                result = set()
+                for dependency in task.dependencies:
+                    result.add(dependency)
+                    result |= ancestors_in_result(dependency)
+                result_ancestors[task] = result
+            return result_ancestors[task]
+
+        def compatible(earlier: Task, later: Task) -> bool:
+            if earlier.entity.is_global or later.entity.is_global:
+                return True
+            if earlier in consumers or later in consumers:
+                return False
+            return self._verdict(
+                task_of_producer[earlier], task_of_producer[later]
+            ).compatible
+
+        mesh_tasks = [
+            task
+            for task in self.result.tasks
+            if task not in consumers and not task.entity.is_global
+        ]
+        for task in mesh_tasks:
+            task.narrow_first = all(
+                compatible(ancestor, task) for ancestor in ancestors_in_result(task)
+            )
+            task.narrow_last = all(
+                compatible(task, other)
+                for other in self.result.tasks
+                if task in ancestors_in_result(other)
+            )
+
+        def related_and_compatible(a: Task, b: Task) -> bool:
+            if a in ancestors_in_result(b):
+                return compatible(a, b)
+            if b in ancestors_in_result(a):
+                return compatible(b, a)
+            return False
+
+        writing = (Task.DataAccess.WRITE, Task.DataAccess.READ_AND_WRITE)
+        for kind, data_attribute, access_attribute in (
+            (FACE, "face_data", "face_data_access"),
+            (VERTEX, "vertex_data", "vertex_data_access"),
+        ):
+            users: Dict[object, List[Task]] = {}
+            for task in mesh_tasks:
+                for submodel, access in getattr(task, access_attribute).items():
+                    if access != Task.DataAccess.TEMPORARY:
+                        users.setdefault(submodel, []).append(task)
+            for submodel, tasks in users.items():
+                pairs = [
+                    (a, b)
+                    for index, a in enumerate(tasks)
+                    for b in tasks[index + 1 :]
+                    if getattr(a, access_attribute)[submodel] in writing
+                    or getattr(b, access_attribute)[submodel] in writing
+                ]
+                if not pairs or not all(related_and_compatible(a, b) for a, b in pairs):
+                    continue
+                for task in tasks:
+                    self._stripped.setdefault(task, {})[submodel] = (
+                        kind,
+                        getattr(task, access_attribute)[submodel],
+                    )
+                    del getattr(task, access_attribute)[submodel]
+                    getattr(task, data_attribute).remove(submodel)
+
+    def _tasks_of_steps(
+        self, steps: List["peano4.api.solversteps.Step"]
+    ) -> List[List[Task]]:
+        """! The tasks of the result graph per step, in the order of their action sets"""
+        task_of_action_set = {}
+        for task in self.result.tasks:
+            for action_set in task.action_sets:
+                task_of_action_set[id(action_set)] = task
+        result = []
+        for step in steps:
+            tasks = []
+            for action_set in step.action_sets:
+                task = task_of_action_set.get(id(action_set))
+                if task is not None and task not in tasks:
+                    tasks.append(task)
+            result.append(tasks)
+        return result
+
+    def restore_hidden_data(self, steps: List["peano4.api.solversteps.Step"]):
+        """!
+
+        Declare the data which _prepare_fusion_view() has hidden from the fusion
+
+        Each step uses a hidden submodel with the access which FuseSteps would have
+        derived from the tasks of the step in their order.
+
+        """
+        if not self._stripped:
+            return
+        for step, tasks in zip(steps, self._tasks_of_steps(steps)):
+            accesses: Dict[object, Tuple[str, List["Task.DataAccess"]]] = {}
+            for task in tasks:
+                for submodel, (kind, access) in self._stripped.get(task, {}).items():
+                    accesses.setdefault(submodel, (kind, []))[1].append(access)
+            for submodel, (kind, task_accesses) in accesses.items():
+                merged = FuseSteps._merge_data_access(task_accesses)
+                if kind == FACE:
+                    if submodel not in step.face_data:
+                        step.use_face(submodel)
+                    step.face_data_access[submodel] = merged
+                else:
+                    if submodel not in step.vertex_data:
+                        step.use_vertex(submodel)
+                    step.vertex_data_access[submodel] = merged
+
+    def tell_wrappers_their_traversals(
+        self, steps: List["peano4.api.solversteps.Step"]
+    ):
+        """!
+
+        Let each wrapper know which wrappers share its traversal, and whose cells around a face or vertex it waits for
+
+        A task never waits for the task of a wrapper of the same traversal whose event comes later:
+        it has not been spawned yet. The last task of a face or vertex waits for the cell tasks of the
+        earlier tasks which have announced them to the face or vertex (around). Their numbers are valid
+        if the earlier task shares the traversal or if its numbers are carried (its consumer is gone).
+
+        """
+        for step in steps:
+            wrappers = [
+                action_set
+                for action_set in step.action_sets
+                if isinstance(action_set, SpawnTaskActionSet)
+            ]
+            peers = {id(wrapper) for wrapper in wrappers}
+            for wrapper in wrappers:
+                wrapper.traversal_peers = peers
+                wrapper.around_sources = [
+                    earlier
+                    for earlier in wrapper.earlier
+                    if earlier.task is not wrapper.task
+                    and (id(earlier) in peers or earlier.task in self._removed)
+                    and any(
+                        kind in earlier.attributes
+                        and earlier.attributes[kind].around is not None
+                        for kind in (FACE, VERTEX)
+                    )
+                ]
+
+    def add_barriers(self, steps: List["peano4.api.solversteps.Step"]):
+        """!
+
+        Insert a barrier where the tasks of producers without consumer have to finish
+
+        - The last traversal of the graph waits for all tasks and resets the task numbers.
+        - A traversal waits for all tasks if it holds a producer without consumer
+          - which spawns face or vertex tasks (Peano stores and exchanges face and vertex data
+            at the end of the traversal),
+          - which uses face or vertex data in conflict with a task of a later traversal (the tasks
+            of the later task wait for the tasks of the same entity only, not for those of the
+            neighbouring cells),
+        - or if it holds a global task which depends on such a producer.
+
+        """
+        if not self.concatenate or not self._wrappers_of_task:
+            return
+        task_of_producer = {
+            producer: task for task, producer in self._producer_of_task.items()
+        }
+        tasks_of_steps = self._tasks_of_steps(steps)
+        step_of_task = {
+            task_of_producer[task]: index
+            for index, tasks in enumerate(tasks_of_steps)
+            for task in tasks
+            if task in task_of_producer
+        }
+        for index, (step, tasks) in enumerate(zip(steps, tasks_of_steps)):
+            last = index == len(steps) - 1
+            originals = [task_of_producer[t] for t in tasks if t in task_of_producer]
+            needs_barrier = last
+            for task in originals:
+                if task in self._removed and any(
+                    kind in wrapper.attributes
+                    and (wrapper.spawns(kind, True) or wrapper.spawns(kind, False))
+                    for wrapper in self._wrappers_of_task[task]
+                    for kind in (FACE, VERTEX)
+                ):
+                    needs_barrier = True
+                if task in self._removed and any(
+                    step_of_task.get(other) != index
+                    and EventFootprints.face_or_vertex_conflict(
+                        self._uses[task], self._uses[other]
+                    )
+                    for other in self.graph.tasks
+                    if task in self._cached_ancestors(other)
+                ):
+                    needs_barrier = True
+                if task.entity.is_global and any(
+                    ancestor in self._removed for ancestor in self._cached_ancestors(task)
+                ):
+                    needs_barrier = True
+            if not needs_barrier:
+                continue
+            barrier = TaskAssemblyBarrierActionSet(
+                re.sub(r"[^0-9A-Za-z_]+", "", f"{self.identifier}Barrier{index}"),
+                release_numbers=last,
+            )
+            positions = [
+                position
+                for position, action_set in enumerate(step.action_sets)
+                if isinstance(action_set, (SpawnTaskActionSet, WaitForTasksActionSet))
+            ]
+            step.action_sets.insert(
+                positions[-1] + 1 if positions else len(step.action_sets), barrier
+            )
 
     def _add_hazard_pairs(self, ordered: List[Task]):
         """!
@@ -789,6 +1072,8 @@ class _Assembly:
 
         own_wrappers: List[SpawnTaskActionSet] = []
         wrapped = []
+        # Later tasks whose face or vertex last tasks wait for the cell tasks of this task (concatenation)
+        around_for_later_tasks = self._around_needed_by_descendants(task, ordered)
         for index, action_set in enumerate(action_sets):
             if not spawnable[index]:
                 wrapped.append(action_set)
@@ -801,7 +1086,7 @@ class _Assembly:
                 spawn_any = spawns(index, kind, True) or spawns(index, kind, False)
                 last_later = any(
                     spawns(later, kind, False) for later in indices if later >= index
-                )
+                ) or kind in around_for_later_tasks
                 around = kind != CELL and last_later and spawns_cell
                 needs_around[kind] = around
                 if not (spawn_any or around):
@@ -815,7 +1100,7 @@ class _Assembly:
                     else None,
                 )
             body = _touch_bodies(action_set)
-            _warn_about_unsafe_task(task, action_set, body)
+            uses_attributes = _warn_about_unsafe_task(task, action_set, body)
             face_enumerators, vertex_enumerators = _enumerators_used_by(task, body)
             wrapper = SpawnTaskActionSet(
                 action_set,
@@ -827,6 +1112,7 @@ class _Assembly:
                 vertex_enumerators,
                 task=task,
             )
+            wrapper.needs_end_barrier = uses_attributes
             own_wrappers.append(wrapper)
             wrapped.append(wrapper)
             self._add_attributes(attributes, needs_around)
@@ -844,6 +1130,7 @@ class _Assembly:
                 f"{_stem(task, 0)[:-len('ActionSet0')]}WaitForTasks",
             ),
             wrappers,
+            release=not self.concatenate,
         )
         entity = Task.GridEntity(0)
         for kind in consumer_action_set.kinds():
@@ -873,21 +1160,27 @@ class _Assembly:
             if task not in self._wrappers_of_task:
                 continue
             followers = [other for other in ordered if task in other.dependencies]
-            if len(followers) != 1 or followers[0] not in self._wrappers_of_task:
-                continue
-            follower = followers[0]
-            if _has_main_thread_mesh_events(follower, self._wrappers_of_task[follower]):
+            split_followers = [f for f in followers if f in self._wrappers_of_task]
+            if any(
+                f not in self._wrappers_of_task and not f.entity.is_global
+                for f in followers
+            ):
+                # A mesh task on the main thread has to see the outcome of the tasks
                 continue
             if any(
-                task in self._ancestors(other) and _conflict_on_shared_data(task, other)
-                for other in ordered
+                EventFootprints.main_thread_conflict(self._uses[task], self._uses[d])
+                for d in ordered
+                if d in self._wrappers_of_task and task in self._cached_ancestors(d)
             ):
                 continue
             self._removed.add(task)
-            self._inherited[follower] += (
-                self._wrappers_of_task[task] + self._inherited[task]
-            )
-            self.carried_into.add(follower)
+            for follower in split_followers:
+                self._inherited[follower] += [
+                    wrapper
+                    for wrapper in self._wrappers_of_task[task] + self._inherited[task]
+                    if wrapper not in self._inherited[follower]
+                ]
+                self.carried_into.add(follower)
 
     def _add_attributes(
         self, attributes: Dict[str, EntityAttributes], needs_around: Dict[str, bool]
@@ -935,8 +1228,15 @@ class _Assembly:
         and writes them: It has to load the numbers which it waits for, and
         store the numbers which its producers create.
 
+        With concatenation, a step loads the labels if it consumes or if its
+        producers depend on carried numbers, and it stores them only if a later
+        step of the graph loads them. Otherwise, the labels are TEMPORARY: Peano
+        relays stored data strictly from one traversal to the next, i.e. numbers
+        which nobody loads must not be stored.
+
         """
         Access = Task.DataAccess
+        usage = []
         for step in steps:
             produces = any(
                 isinstance(action_set, SpawnTaskActionSet)
@@ -946,8 +1246,6 @@ class _Assembly:
                 isinstance(action_set, WaitForTasksActionSet)
                 for action_set in step.action_sets
             )
-            if not (produces or consumes):
-                continue
             # Numbers of a removed consumer have to be loaded unless their producer runs in this very traversal
             wrappers_of_step = [
                 action_set
@@ -959,11 +1257,30 @@ class _Assembly:
                 for wrapper in wrappers_of_step
                 for earlier in wrapper.earlier
             )
-            access = (
-                Access.READ_AND_WRITE
-                if (produces and consumes) or loads_carried_numbers
-                else (Access.WRITE if produces else Access.READ_AND_DISCARD)
+            usage.append(
+                (produces, consumes, consumes or loads_carried_numbers, loads_carried_numbers)
             )
+        for index, (step, (produces, consumes, loads, loads_carried_numbers)) in enumerate(
+            zip(steps, usage)
+        ):
+            if not (produces or consumes):
+                continue
+            if self.concatenate:
+                stores = (produces or loads) and any(
+                    later_loads for _, _, later_loads, _ in usage[index + 1 :]
+                )
+                access = {
+                    (True, True): Access.READ_AND_WRITE,
+                    (True, False): Access.READ_AND_DISCARD,
+                    (False, True): Access.WRITE,
+                    (False, False): Access.TEMPORARY,
+                }[(loads, stores)]
+            else:
+                access = (
+                    Access.READ_AND_WRITE
+                    if (produces and consumes) or loads_carried_numbers
+                    else (Access.WRITE if produces else Access.READ_AND_DISCARD)
+                )
             for kind in ENTITIES:
                 if not self.has_attributes[kind]:
                     continue

@@ -6,6 +6,9 @@ from peano4.api.taskgraph.compiler import TaskGraphAssembly
 from peano4.api.taskgraph.compiler import Compilers
 from peano4.api.taskgraph.compiler.SpawnTaskActionSet import SpawnTaskActionSet
 from peano4.api.taskgraph.compiler.WaitForTasksActionSet import WaitForTasksActionSet
+from peano4.api.taskgraph.compiler.TaskAssemblyBarrierActionSet import (
+    TaskAssemblyBarrierActionSet,
+)
 
 ActionSet = peano4.api.solversteps.ActionSet
 Entity = Task.GridEntity
@@ -604,7 +607,19 @@ def _names(steps):
     return [step.name for step in steps]
 
 
-def test_consumers_of_a_chain_vanish_except_the_last_one():
+def _barriers(step):
+    return [
+        a for a in step.action_sets if isinstance(a, TaskAssemblyBarrierActionSet)
+    ]
+
+
+def _consumers(steps):
+    return [
+        a for s in steps for a in s.action_sets if isinstance(a, WaitForTasksActionSet)
+    ]
+
+
+def test_consumers_of_a_chain_vanish_and_the_last_traversal_waits():
     first, second, third = (
         _cell_task("First"),
         _cell_task("Second"),
@@ -615,19 +630,16 @@ def test_consumers_of_a_chain_vanish_except_the_last_one():
         "Probe_First_Producer",
         "Probe_Second_Producer",
         "Probe_Third_Producer",
-        "Probe_Third_Consumer",
     ]
-    consumers = [
-        a for s in steps for a in s.action_sets if isinstance(a, WaitForTasksActionSet)
-    ]
-    assert len(consumers) == 1
-    # It waits for the numbers of the whole chain: 3 tasks with 2 numbers each
-    code = consumers[0].get_implementation_of_operation(
-        Operation.OPERATION_TOUCH_CELL_FIRST_TIME
+    assert not _consumers(steps)
+    # Cell tasks are carried from traversal to traversal, the last one waits for all and hands the numbers back
+    assert not _barriers(steps[0]) and not _barriers(steps[1])
+    (barrier,) = _barriers(steps[2])
+    assert barrier.release_numbers
+    assert "waitForAllTasks" in barrier.get_body_of_operation(
+        Operation.OPERATION_END_TRAVERSAL
     )
-    assert code.count("waitForAndReleaseTask") == 6
-    for name in ("First", "Second", "Third"):
-        assert name in code
+    assert "getTaskEnumerator().reset()" in barrier.get_body_of_unprepareTraversal()
 
 
 def test_without_concatenation_every_task_keeps_its_consumer():
@@ -638,6 +650,7 @@ def test_without_concatenation_every_task_keeps_its_consumer():
         _chain(_cell_task("A"), _cell_task("B")), "Probe", None
     )
     assert len(steps) == 4
+    assert not any(_barriers(step) for step in steps)
 
 
 def test_the_follower_depends_on_the_numbers_of_the_removed_consumer():
@@ -653,17 +666,23 @@ def test_the_follower_depends_on_the_numbers_of_the_removed_consumer():
 
 def test_the_labels_carry_the_numbers_from_producer_to_producer():
     steps = _concatenated(_chain(_cell_task("First"), _cell_task("Second")))
-    producer_of_first, producer_of_second, consumer = steps
+    producer_of_first, producer_of_second = steps
     assert list(producer_of_first.cell_data_access.values()) == [Task.DataAccess.WRITE]
+    # Nobody loads the labels after the last producer: Peano must not store them
     assert list(producer_of_second.cell_data_access.values()) == [
-        Task.DataAccess.READ_AND_WRITE
-    ]
-    assert list(consumer.cell_data_access.values()) == [
         Task.DataAccess.READ_AND_DISCARD
     ]
 
 
-def test_a_consumer_stays_if_two_tasks_follow():
+def test_labels_which_nobody_loads_are_temporary():
+    steps = TaskGraphAssembly.translate_with_concatenation_and_fusion(
+        _chain(_cell_task("First"), _cell_task("Second")), "Probe", None
+    )
+    assert len(steps) == 1
+    assert list(steps[0].cell_data_access.values()) == [Task.DataAccess.TEMPORARY]
+
+
+def test_a_consumer_vanishes_if_several_tasks_follow():
     first = _cell_task("First")
     second, third = _cell_task("Second"), _cell_task("Third")
     second.add_dependency(first)
@@ -671,46 +690,77 @@ def test_a_consumer_stays_if_two_tasks_follow():
     graph = Graph()
     for task in (first, second, third):
         graph.add_task(task)
-    assert "Probe_First_Consumer" in _names(_concatenated(graph))
+    steps = _concatenated(graph)
+    assert not _consumers(steps)
+    wrappers = {w.task.name: w for w in _wrappers(steps)}
+    # Both followers wait for the tasks of the first one
+    for follower in ("Second", "Third"):
+        assert wrappers["First"] in wrappers[follower].earlier
 
 
-def test_a_consumer_stays_in_front_of_a_task_that_is_not_split():
+def test_a_global_follower_sees_a_barrier_instead_of_a_consumer():
     first = _cell_task("First")
     global_task = Task("Reduction", Entity.GLOBAL_END_OF_STEP)
     steps = _concatenated(_chain(first, global_task))
-    assert "Probe_First_Consumer" in _names(steps)
+    assert not _consumers(steps)
+    assert _barriers(steps[-1])
 
 
-def test_a_consumer_stays_if_the_follower_has_main_thread_action_sets_on_the_mesh():
+def _submodel(name):
+    class _Submodel:
+        def __init__(self, name):
+            self.name = name
+            self.generator = None
+
+    return _Submodel(name)
+
+
+def test_a_consumer_stays_if_a_main_thread_action_set_of_a_follower_uses_its_data():
+    faces = _submodel("Q")
     first = _cell_task("First")
+    first.use_face(faces, Task.DataAccess.READ_AND_WRITE)
     second = _cell_task("Second")
+    second.use_face(faces, Task.DataAccess.READ_AND_DISCARD)
     second.add_action_set(
         _ActionSet(
             "Plain",
-            {Operation.OPERATION_CREATE_HANGING_FACE: "interpolate();"},
+            {Operation.OPERATION_CREATE_HANGING_FACE: "interpolate(coarseGridFacesQ);"},
             may_run_in_task=False,
         )
     )
     assert "Probe_First_Consumer" in _names(_concatenated(_chain(first, second)))
 
 
-def test_a_consumer_stays_if_a_follower_conflicts_on_face_data():
-    class _Submodel:
-        def __init__(self, name):
-            self.name = name
-            self.generator = None
+def test_a_main_thread_action_set_of_a_follower_which_does_not_use_the_data_keeps_no_consumer():
+    cells, faces = _submodel("Q"), _submodel("F")
+    # Bodies which name no submodel use all the data of their task
+    first = _task("First", {Operation.OPERATION_TOUCH_CELL_FIRST_TIME: "a();"})
+    first.use_cell(cells, Task.DataAccess.READ_AND_WRITE)
+    second = _task("Second", {Operation.OPERATION_TOUCH_CELL_FIRST_TIME: "b();"})
+    second.use_cell(cells, Task.DataAccess.READ_AND_WRITE)
+    second.use_face(faces, Task.DataAccess.READ_AND_WRITE)
+    second.add_action_set(
+        _ActionSet(
+            "Plain",
+            {Operation.OPERATION_CREATE_HANGING_FACE: "interpolate(coarseGridFacesF);"},
+            may_run_in_task=False,
+        )
+    )
+    assert "Probe_First_Consumer" not in _names(_concatenated(_chain(first, second)))
 
-    faces = _Submodel("Q")
+
+def test_a_traversal_ends_with_a_barrier_if_a_later_traversal_conflicts_on_face_data():
+    faces = _submodel("Q")
     first = _cell_task("First")
     first.use_face(faces, Task.DataAccess.READ_AND_DISCARD)
     second = _cell_task("Second")
     third = _cell_task("Third")
     third.use_face(faces, Task.DataAccess.WRITE)
     steps = _concatenated(_chain(first, second, third))
-    names = _names(steps)
-    assert "Probe_First_Consumer" in names
-    # The second one can still be dropped
-    assert "Probe_Second_Consumer" not in names
+    assert not _consumers(steps)
+    # The third task writes faces which the cell tasks of the first one around them read
+    assert _barriers(steps[0])
+    assert not _barriers(steps[1])
 
 
 def test_concatenating_compilers_are_registered():
