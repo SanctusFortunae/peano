@@ -102,6 +102,17 @@ number of a task of the same traversal whose event comes later. Such a dependenc
 The pair is compatible, i.e. it has no data dependency on this event. The face and vertex last tasks
 of Y depend on the `around` numbers of the cell tasks of their compatible ancestors.
 
+### Order of the action sets within a traversal
+
+Peano invokes the action sets of a traversal in their order in the first events and in reverse order
+in the last events. If Y follows X in the same last event, the producer of Y spawns its task before
+the one of X, and a dependency on a number which does not exist yet is silently dropped. The verdict
+of a pair therefore records the order it needs: forward if the conflict lies in a shared first event,
+backward if it lies in a shared last event. A pair which needs both is incompatible. After the fusion,
+the assembly reorders the action sets of each traversal by task (the action sets of one task stay
+together and in their order), keeping the order of the fusion where it is free. The wrappers decide
+from their positions which tasks of their traversal have been spawned.
+
 ### Barriers
 
 The producers no longer leave the waiting to consumers. A barrier action set waits for all tasks in
@@ -125,16 +136,17 @@ i.e. the data are final when they are sent.
 
 ### Changes of the solvers
 
-Two tasks act in `touchCellFirstTime()` although they follow a task acting in `touchCellLastTime()` on
-the same cell data, i.e. they could never share its traversal:
+The dynamic mesh refinement acted in `touchCellFirstTime()` although it follows the projection onto
+the faces, which acts in `touchCellLastTime()` and declares that it reads and writes the patch. It now
+evaluates its criterion in `touchCellLastTime()` (`DynamicMeshRefinement.CRITERION_OPERATION`) and may
+run in background tasks (`RefinementControl::addCommand()` locks). Its member
+`_localRefinementControl`, which the tasks then use, is covered by the wait in `endTraversal()` of
+each wrapper that uses non-static attributes. Within the traversal, its action set precedes the
+projection (see above).
 
-- The dynamic mesh refinement evaluates its criterion in `touchCellLastTime()`
-  (`DynamicMeshRefinement.CRITERION_OPERATION`) and may run in background tasks
-  (`RefinementControl::addCommand()` locks). Its member `_localRefinementControl`, which tasks
-  then use, is covered by the wait in `endTraversal()` of each wrapper that uses non-static attributes.
-- The Runge-Kutta schemes compute and reduce the maximum eigenvalue in `touchCellLastTime()`
-  (`ComputeMaxEigenvalue.OPERATION`, `ReduceMaxEigenvalue.OPERATION`), after the projection of the
-  solution onto the faces.
+We tried the same for the maximum eigenvalue of the Runge-Kutta schemes and reverted it: The kernel
+and the reduction then share `touchCellLastTime()`, and `fusion`, which knows nothing about the reverse
+order, let the reduction read the eigenvalue before the kernel had written it.
 
 ## Consequences
 
@@ -145,10 +157,14 @@ the same cell data, i.e. they could never share its traversal:
   | `fusion` | 3 | 10 |
   | `producer-consumer-fusion` | 4 | 19 |
   | `assembly-concatenation-fusion` before | 7 | 22 |
-  | `assembly-concatenation-fusion` | 1 | 4 |
+  | `assembly-concatenation-fusion` | 1 | 5 |
 
   The Runge-Kutta scheme needs one traversal per stage: the reconstruction of a stage reads the
-  faces which the neighbouring cells project onto in the stage before.
+  faces which the neighbouring cells project onto in the stage before. The fifth traversal
+  computes the maximum eigenvalue, which follows the projection of the solution (rkfd4 ADR 0002).
+- `FuseSteps` treats the same event of two dependent tasks as ordered (`events_are_in_order`). In the
+  last events, this does not hold. It is harmless as long as no two dependent tasks share a last
+  event, which holds for the schemes so far. We did not change `FuseSteps`.
 - `assembly-fusion` (no concatenation) needs one more traversal (FV 8, RK4 28), as the dynamic mesh
   refinement is now split into producer and consumer. `fusion` and the producer-consumer compilers
   are unchanged.
