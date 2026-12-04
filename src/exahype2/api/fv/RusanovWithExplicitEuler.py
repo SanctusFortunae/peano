@@ -129,7 +129,7 @@ def timeStepWithRusanov3D(patchData: "::exahype2::CellData<double, double>&") ->
 
     # As in 2d: patch volumes plus the one halo layer across each face along
     # the normal only, never the edges and corners of the halo
-    maxEigenvaluesX = DataBlock([[0, 1], [-1, NV + 1], [0, NV], [0, NV], [0, N]], eval("maxEigenvalue", input[:, -1:NV+1, 0:NV, 0:NV], x, 0))
+    maxEigenvaluesX = DataBlock([[0, 1], [-1, NV + 1], [0, NV], [0, NV], [0, N]], eval("maxEigenvalue", input[:, -1:NV+1, 0:NV, 0:NV], getVolumeCentre(x, h, NV), 0))
     maxEigenvaluesY = DataBlock([[0, 1], [0, NV], [-1, NV + 1], [0, NV], [0, N]], eval("maxEigenvalue", input[:, 0:NV, -1:NV+1, 0:NV], getVolumeCentre(x, h, NV), 1))
     maxEigenvaluesZ = DataBlock([[0, 1], [0, NV], [0, NV], [-1, NV + 1], [0, N]], eval("maxEigenvalue", input[:, 0:NV, 0:NV, -1:NV+1], getVolumeCentre(x, h, NV), 2))
     
@@ -663,6 +663,14 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
                         temporary_cell_data_structure="::exahype2::CopyCellDataGPU"
                     )
                 )
+            elif self._configurations[0][3] == MemoryLayout.AoS_AllFlattened or self._configurations[0][3] == MemoryLayout.AoS_CellDataFlattened_TemporariesNested:
+                update_cell_task.add_action_set(
+                    UpdateCellWithDataMovement(
+                        self._solver,
+                        guard=self._solver.grid_selector.createCellGuard(),
+                        temporary_cell_data_structure="::exahype2::CellDataFlattened"
+                    )
+                )
             else:
                 update_cell_task.add_action_set(
                     UpdateCell(
@@ -958,6 +966,7 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
                 for optional_pass in passes:
                     if isinstance(optional_pass, IncludeMLIRFunctions):
                         peano4_project.output.makefile.add_mlir_file(os.path.join(kernels_directory, f"{self._solver.name}_rusanov{dimensions}d_{memory_layout.name.lower()}_{target.name.lower()}.mlir"), dslhype.construct_mlir_pipeline(target, passes), optional_pass.input_file)
+                        peano4_project.output.makefile.add_polygeist_file(optional_pass.input_file, f"""mlir-opt -mlir-print-op-generic $< | xdsl-opt -p 'clean-polygeist-functions{{abstract-solver-file="Abstract{self._solver.name}.h"}}'""")
                         include_pass_used = True
                         break
                 if not include_pass_used:
@@ -996,7 +1005,8 @@ class RusanovWithExplicitEulerGenerator(Solver.NumericalScheme.NumericalSchemeGe
         Abstract{self._solver.name}
     >(
         {"0," if target==Target.Accelerator else ""}
-        {"temporaryPatchData" if target==Target.Accelerator else "patchData"}
+        {"temporaryPatchData" if (target==Target.Accelerator or memory_layout==MemoryLayout.AoS_AllFlattened or memory_layout==MemoryLayout.AoS_CellDataFlattened_TemporariesNested)
+        else "patchData"}
     );"""
             else:
                 return f"""::{"::".join(self._solver.numerical_scheme.kernel_namespace + dslhype.generate_namespace(language, target, memory_layout))}::{function_name}Stateless
