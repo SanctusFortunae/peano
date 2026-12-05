@@ -57,7 +57,8 @@ This left three gaps:
 
 - The solver registers its non-conservative product only then, not when it is created,
   and refuses one that somebody else has added with `add_pde_term()`
-  (`CCZ4SolverBase._register_non_conservative_product()`). Thus exactly one place
+  (`CCZ4SolverBase._register_non_conservative_product()`, since ADR 0011
+  `_register_kernel_terms()`). Thus exactly one place
   decides what the generated non-conservative product calls.
 - The non-shifting shift (`CCZ4b=0`, ADR 0002) is the one exception to "no advection in
   the kernels": the advection of Ghat in the equation of b is no advection of b itself,

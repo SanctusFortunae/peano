@@ -4,5 +4,14 @@
 
 This set of benchmarks mirrors @ref benchmarks_exahype2_euler_kernel_benchmarks .
 
+@warning The benchmarks do not run with the current code base. They use the
+  former Python API (exahype2.solvers, exahype2.dslhype), which exahype2.api
+  has replaced, and the CCZ4 solver class and sources of the former
+  application applications/exahype2/ccz4, which has been removed. Their
+  CCZ4 parameters and the 59 entries of CCZ4.cpp predate
+  src/exagrype/ccz4/adrs/0001-ccz4-has-58-entries-and-integer-switches.md.
+  For the time per call of the CCZ4 kernels, see
+  @ref benchmarks_exagrype_ccz4_kernel_timing.
+
 
 */

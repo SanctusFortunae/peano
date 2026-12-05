@@ -7,6 +7,7 @@
 #include <iostream>
 
 #include "exagrype/ccz4/Kernels.h"
+#include "exagrype/ccz4/CurvatureTerms.h"
 #include "tarch/Assertions.h"
 
 
@@ -1144,9 +1145,9 @@ void exagrype::ccz4::maxEigenvalue(
         const double        CCZ4GLMd,
         double*             maxEigenvalue
 ) {
-  const double np = 1.0;
   const double qmin = std::min({Q[0],Q[3],Q[5]});
-  const double alpha = std::max({1.0, Q[16]}) * std::max({1.0, pow(Q[24],1.0/np)})/std::sqrt(qmin);
+  const double alpha = std::max({1.0, Q[16]}) * std::max({1.0, Q[24]})
+                     / std::sqrt(qmin);
 
   constexpr double sqrtwo = 1.4142135623730951;
   const double tempA = alpha * std::max({sqrtwo, CCZ4e, CCZ4GLMc/alpha, CCZ4GLMd/alpha});
@@ -1157,7 +1158,7 @@ void exagrype::ccz4::maxEigenvalue(
 //this version use alpha and phi
 template <bool SecondOrder>
 static void sourceImplementation(double* S, double* Saux, const double* const Q, const double* const Qaux,
-      const int CCZ4LapseType,
+      const exagrype::ccz4::LapseType CCZ4LapseType,
       const double CCZ4c,
       const double CCZ4e,
       const double CCZ4f,
@@ -1166,6 +1167,7 @@ static void sourceImplementation(double* S, double* Saux, const double* const Q,
       const double CCZ4itau,
       const double CCZ4eta,
       const double CCZ4k1,
+      const int CCZ4k1Rescaled,
       const double CCZ4k2,
       const double CCZ4k3
       )
@@ -1178,23 +1180,28 @@ static void sourceImplementation(double* S, double* Saux, const double* const Q,
     // Preserve the upstream lapse floor and alpha (not log(alpha)) variables.
     const double alpha = std::fmax(1e-4,Q[16]);
 
-    // Match CCZ4PlusScalarKernels: 0 = harmonic, 1 = 1+log,
-    // all other values disable the slicing driver (advection is retained).
+    // Damping coefficient of Theta, K and Ghat: alpha kappa1, or kappa1 if
+    // it is rescaled (CCZ4k1Rescaled)
+    const double kappa1 = CCZ4k1Rescaled != 0 ? CCZ4k1 : alpha * CCZ4k1;
+
+    // g(alpha) of the slicing condition and its derivative (LapseType)
     double ga  = 0.0;
     double gaa = 0.0;
-    if (CCZ4LapseType == 0)
+    switch (CCZ4LapseType)
     {
-      ga = 1.0;
+      case exagrype::ccz4::LapseType::Harmonic:
+        ga = 1.0;
+        break;
+      case exagrype::ccz4::LapseType::OnePlusLog:
+      {
+        const double invAlpha = 1./alpha;
+        ga  =  2. * invAlpha;
+        gaa = -ga * invAlpha;
+        break;
+      }
+      case exagrype::ccz4::LapseType::Frozen:
+        break;
     }
-    else if (CCZ4LapseType == 1)
-    {
-      ga  =  2./alpha;
-      gaa = -ga/alpha;
-    }
-
-    const double np = 1.0;
-    const int CCZ4Sa = 0;
-    const int CCZ4Sp = 0;
 
     const double g_cov[3][3] = { {Q[0], Q[1], Q[2]},
                                  {Q[1], Q[3], Q[4]},
@@ -1212,12 +1219,8 @@ static void sourceImplementation(double* S, double* Saux, const double* const Q,
                          {Q[7], Q[9], Q[10]},
                          {Q[8], Q[10], Q[11]} };
 
-    const double trAex = g_contr[0][0] * Aex[0][0]
-                       + g_contr[1][1] * Aex[1][1]
-                       + g_contr[2][2] * Aex[2][2]
-                       + 2.0 * ( g_contr[0][1] * Aex[0][1]
-                               + g_contr[0][2] * Aex[0][2]
-                               + g_contr[1][2] * Aex[1][2] );
+    const double trAex
+      = exagrype::ccz4::contractSymmetricMatrices(g_contr, Aex);
 
     for (int i = 0; i < 3; i++)
     for (int j = i; j < 3; j++)
@@ -1251,49 +1254,22 @@ static void sourceImplementation(double* S, double* Saux, const double* const Q,
                                   {Qaux[25], Qaux[27], Qaux[28]},
                                   {Qaux[26], Qaux[28], Qaux[29]} }};
 
-    double DDup[3][3][3] = {0};
-    for (int k = 0; k < 3; k++)
-    for (int m = 0; m < 3; m++)
-    for (int l = m; l < 3; l++)
-    {
-        for (int n = 0; n < 3; n++)
-        for (int j = 0; j < 3; j++) DDup[k][m][l] += g_contr[m][n] * g_contr[l][j] * DD[k][n][j];
-
-    }
-
-    const double phi = std::fmax(1e-2,pow(Q[24],(1.0/np)));
+    const double phi = std::fmax(1e-2,Q[24]);
     const double phi2 = phi*phi;
-    const double chi = pow(phi,np);
+    const double invPhi = 1.0/phi;
 
     const double PP[3] = {Qaux[30], Qaux[31], Qaux[32]};
 
-    double Christoffel_tilde_down[3][3][3] = {0};
-    double Christoffel_tilde[3][3][3] = {0};
-    for (int i = 0; i < 3; i++)
-    for (int j = i; j < 3; j++)
-    {
-        for (int k = 0; k < 3; k++)
-        {
-            Christoffel_tilde_down[k][i][j] = DD[i][j][k] + DD[j][i][k] - DD[k][i][j];
-            Christoffel_tilde_down[k][j][i] = Christoffel_tilde_down[k][i][j];
-        }
-        for (int k = 0; k < 3; k++)
-        {
-            for (int l = 0; l < 3; l++) Christoffel_tilde[i][j][k] += g_contr[k][l] * Christoffel_tilde_down[l][i][j];
-            Christoffel_tilde[j][i][k] = Christoffel_tilde[i][j][k];
-        }
-    }
+    double Christoffel_tilde_down[3][3][3];
+    double Christoffel_tilde[3][3][3];
+    exagrype::ccz4::christoffelSymbols(
+      DD, g_contr, Christoffel_tilde_down, Christoffel_tilde
+    );
 
-    double Gtilde[3] = {0};
-    for (int i = 0; i < 3; i++)
-    {
-        Gtilde[i] = g_contr[0][0] * Christoffel_tilde[0][0][i]
-                  + g_contr[1][1] * Christoffel_tilde[1][1][i]
-                  + g_contr[2][2] * Christoffel_tilde[2][2][i]
-                  + 2.0 * ( g_contr[0][1] * Christoffel_tilde[0][1][i]
-                          + g_contr[0][2] * Christoffel_tilde[0][2][i]
-                          + g_contr[1][2] * Christoffel_tilde[1][2][i] );
-    }
+    double Gtilde[3];
+    exagrype::ccz4::contractedChristoffelSymbols(
+      g_contr, Christoffel_tilde, Gtilde
+    );
 
     const double Ghat[3] = {Q[13], Q[14], Q[15]};
 
@@ -1319,47 +1295,15 @@ static void sourceImplementation(double* S, double* Saux, const double* const Q,
     for (int k = 0; k < 3; k++)
     for (int l = 0; l < 3; l++) AAdotPP += g_contr[k][l] * AA[k] * PP[l];
 
-    const double Va = (CCZ4Sa == 0) ? 1.0 : alpha;
-    const double Vp = (CCZ4Sp == 0) ? 1.0/np/chi : 1.0;
-
     double Riccihat[3][3];
-    const double Vp2 = Vp * Vp;
-    const double Riccihatfactor1 = CCZ4Sp - (np - 1.0) * Vp2;
-    const double Riccihatfactor2 = CCZ4Sp - (np + 1.0) * Vp2;
+    exagrype::ccz4::riccihatSourcePart(
+      g_cov, g_contr, DD, PP, Christoffel_tilde, Christoffel_tilde_down,
+      Ghat, DeltaGamma, PPdotPP, PPdotGtilde, invPhi, Riccihat
+    );
 
-    for (int i = 0; i < 3; i++)
-
-    for (int j = i; j < 3; j++)
-    {
-        double temp1=0, temp2=0, temp3=0, temp4=0;
-        for (int k = 0; k < 3; k++)
-        {
-            temp1 += Ghat[k] * DD[k][i][j];
-            temp2 += PP[k] * Christoffel_tilde[i][j][k];
-            temp3 += DeltaGamma[k] * ( g_cov[i][k] * PP[j]
-                                     + g_cov[j][k] * PP[i]
-                                     - g_cov[i][j] * PP[k] );
-            for (int l = 0; l < 3; l++)
-            for (int m = 0; m < 3; m++)
-            {
-                temp4 += g_contr[l][m] * ( Christoffel_tilde[l][i][k] * Christoffel_tilde_down[j][k][m]
-                                         + Christoffel_tilde[l][j][k] * Christoffel_tilde_down[i][k][m]
-                                         + Christoffel_tilde[i][m][k] * Christoffel_tilde_down[k][l][j] );
-            }
-        }
-        Riccihat[i][j] = Riccihatfactor1 * PP[i] * PP[j]
-                       + temp1 - Vp * temp2 + Vp * temp3 + temp4
-                       + (Riccihatfactor2 * PPdotPP - Vp * PPdotGtilde) * g_cov[i][j];
-        Riccihat[j][i] = Riccihat[i][j];
-    }
-
-    double trRiccihat = g_contr[0][0] * Riccihat[0][0]
-                      + g_contr[1][1] * Riccihat[1][1]
-                      + g_contr[2][2] * Riccihat[2][2]
-                      + 2.0 * ( g_contr[0][1] * Riccihat[0][1]
-                              + g_contr[0][2] * Riccihat[0][2]
-                              + g_contr[1][2] * Riccihat[1][2] );
-    double TrRiccihat = phi2 * trRiccihat;
+    const double trRiccihat
+      = exagrype::ccz4::contractSymmetricMatrices(g_contr, Riccihat);
+    const double TrRiccihat = phi2 * trRiccihat;
 
     double DDalpha[3][3] = {0};
 
@@ -1370,20 +1314,16 @@ static void sourceImplementation(double* S, double* Saux, const double* const Q,
 
         double temp = 0;
         for (int k = 0; k < 3; k++) temp += Christoffel_tilde[i][j][k] * AA[k];
-        DDalpha[i][j] = Va * Vp * (PP[i] * AA[j] + PP[j] * AA[i] - AAdotPP * g_cov[i][j])
-                      + CCZ4Sa * alpha * AA[i] * AA[j]
-                      - Va * temp;
+        DDalpha[i][j] = invPhi * ( PP[i] * AA[j] + PP[j] * AA[i]
+                                 - AAdotPP * g_cov[i][j] )
+                      - temp;
         DDalpha[j][i] = DDalpha[i][j];
 
     }
 
-    double trDDalpha = g_contr[0][0] * DDalpha[0][0]
-                     + g_contr[1][1] * DDalpha[1][1]
-                     + g_contr[2][2] * DDalpha[2][2]
-                     + 2.0 * ( g_contr[0][1] * DDalpha[0][1]
-                             + g_contr[0][2] * DDalpha[0][2]
-                             + g_contr[1][2] * DDalpha[1][2] );
-    double TrDDalpha = phi2 * trDDalpha;
+    const double trDDalpha
+      = exagrype::ccz4::contractSymmetricMatrices(g_contr, DDalpha);
+    const double TrDDalpha = phi2 * trDDalpha;
 
     double SecondOrderTerms[3][3];
 
@@ -1417,13 +1357,16 @@ static void sourceImplementation(double* S, double* Saux, const double* const Q,
         dtgamma[i][j] = -2.0 * alpha * Aex[i][j]
                       - CCZ4itau * (det - 1.0) * g_cov[i][j]
                       - 2.0 / 3.0 * g_cov[i][j] * TrBB;
-        double temp = 0;
         for (int k = 0; k < 3; k++)
-        {
             dtgamma[i][j] += g_cov[k][i] * BB[j][k] + g_cov[k][j] * BB[i][k];
-            temp += beta[k] * DD[k][i][j];
+        // The first-order formulation writes the advection along the shift
+        // with D, P and A, the second-order one leaves it to the scheme.
+        if constexpr (!SecondOrder)
+        {
+            double temp = 0;
+            for (int k = 0; k < 3; k++) temp += beta[k] * DD[k][i][j];
+            dtgamma[i][j] += 2.0 * temp;
         }
-        dtgamma[i][j] += CCZ4FO * 2.0 * temp;
     }
 
     const double Kex = Q[23];
@@ -1444,39 +1387,34 @@ static void sourceImplementation(double* S, double* Saux, const double* const Q,
     }
 
 
-    // k1 is already lapse-rescaled: retain k1, not alpha*k1, in damping.
     double dtKex = -TrDDalpha
                  + alpha * (TrRiccihat + Kex * Kex - 2.0 * CCZ4c * Theta * Kex)
-                 - 3.0 * CCZ4k1 * (1.0 + CCZ4k2) * Theta;
+                 - 3.0 * kappa1 * (1.0 + CCZ4k2) * Theta;
 
-    double dtchi = CCZ4FO * ((CCZ4Sp == 0) ? 1.0 : phi) * (beta[0]*PP[0]+beta[1]*PP[1]+beta[2]*PP[2])
-                 + np / 3. * (alpha * Kex - TrBB) * chi;
+    double dtphi   = 1./3. * (alpha * Kex - TrBB) * phi;
+    double dtalpha = - alpha * alpha * ga * (Kex - 2. * CCZ4c * Theta);
+    if constexpr (!SecondOrder)
+    {
+        dtphi   += beta[0]*PP[0] + beta[1]*PP[1] + beta[2]*PP[2];
+        dtalpha += beta[0]*AA[0] + beta[1]*AA[1] + beta[2]*AA[2];
+    }
 
-    double dtalpha = - alpha * alpha * ga * (Kex - 2. * CCZ4c * Theta)
-                   + CCZ4FO * Va * (beta[0]*AA[0]+beta[1]*AA[1]+beta[2]*AA[2]);
-
-    const double AupAdown = Aex[0][0] * Aup[0][0]
-                          + Aex[1][1] * Aup[1][1]
-                          + Aex[2][2] * Aup[2][2]
-                          + 2.0 * ( Aex[0][1] * Aup[0][1]
-                                  + Aex[0][2] * Aup[0][2]
-                                  + Aex[1][2] * Aup[1][2] );
+    const double AupAdown
+      = exagrype::ccz4::contractSymmetricMatrices(Aup, Aex);
 
     double dtTheta = 0.5 * alpha * CCZ4e * CCZ4e * ( TrRiccihat - AupAdown + 2./3. * Kex * Kex )
                    - alpha * CCZ4c * Theta * Kex
-                   - CCZ4k1 * (2. + CCZ4k2) * Theta
-                   - Va * (Zup[0]*AA[0]+Zup[1]*AA[1]+Zup[2]*AA[2]);
+                   - kappa1 * (2. + CCZ4k2) * Theta
+                   - (Zup[0]*AA[0]+Zup[1]*AA[1]+Zup[2]*AA[2]);
 
-    // II_k = 2 alpha D_k^{ij} A_ij; only upper-triangular DDup is read.
-    double II[3];
-    for (int i = 0; i < 3; i++)
+    // II_k = 2 alpha D_k^ij A_ij = 2 alpha D_kij A^ij: the contraction with
+    // Aup needs no D_k^ij. Only the first-order formulation uses II.
+    double II[3] = {0.0, 0.0, 0.0};
+    if constexpr (!SecondOrder)
     {
-        II[i] = 2.0 * alpha * ( DDup[i][0][0] * Aex[0][0]
-                              + DDup[i][1][1] * Aex[1][1]
-                              + DDup[i][2][2] * Aex[2][2]
-                              + 2.0 * ( DDup[i][0][1] * Aex[0][1]
-                                      + DDup[i][0][2] * Aex[0][2]
-                                     + DDup[i][1][2] * Aex[1][2] ) );
+        for (int k = 0; k < 3; k++)
+            II[k] = 2.0 * alpha
+                  * exagrype::ccz4::contractSymmetricMatrices(Aup, DD[k]);
     }
 
     double dtGhat[3];
@@ -1490,7 +1428,7 @@ static void sourceImplementation(double* S, double* Saux, const double* const Q,
             temp3 += DeltaGamma[j] * BB[j][i];
             temp4 += Aup[i][j] * AA[j];
             temp5 += Aup[i][j] * PP[j];
-            temp7 += g_contr[i][j] * II[j];
+            if constexpr (!SecondOrder) temp7 += g_contr[i][j] * II[j];
         }
         const double temp6 = Christoffel_tilde[0][0][i] * Aup[0][0]
                            + Christoffel_tilde[1][1][i] * Aup[1][1]
@@ -1500,12 +1438,12 @@ static void sourceImplementation(double* S, double* Saux, const double* const Q,
                                    + Christoffel_tilde[1][2][i] * Aup[1][2] );
 
         dtGhat[i] = 2./3. * TrBB * ( Gtilde[i] + CCZ4k3 * DeltaGamma[i] )
-                  - ( 2./3. * alpha * Kex + CCZ4k1 ) * DeltaGamma[i]
+                  - ( 2./3. * alpha * Kex + kappa1 ) * DeltaGamma[i]
                   - temp1
-                  - 2. * Va * Theta * temp2
+                  - 2. * Theta * temp2
                   - CCZ4k3 * temp3
-                  - 2. * Va * temp4
-                  - 6. * alpha * Vp * temp5
+                  - 2. * temp4
+                  - 6. * alpha * invPhi * temp5
                   + 2. * alpha * temp6
                   - 2. * CCZ4FO * CCZ4s * temp7;
     }
@@ -1521,8 +1459,10 @@ static void sourceImplementation(double* S, double* Saux, const double* const Q,
 
     for (int i = 0; i < 3; i++)
     {
-        dtbeta[i] = CCZ4f * myb[i]
-                   + CCZ4b * CCZ4FO * (beta[0]*BB[0][i]+beta[1]*BB[1][i]+beta[2]*BB[2][i]);
+        dtbeta[i] = CCZ4f * myb[i];
+        if constexpr (!SecondOrder)
+            dtbeta[i] += CCZ4b * ( beta[0]*BB[0][i] + beta[1]*BB[1][i]
+                                 + beta[2]*BB[2][i] );
 
         dtbeta[i] *= CCZ4s;
     }
@@ -1546,32 +1486,33 @@ static void sourceImplementation(double* S, double* Saux, const double* const Q,
     for (int i = 0; i < 3; i++) S[17+i] = dtbeta[i];
     for (int i = 0; i < 3; i++) S[20+i] = dtmyb[i];
     S[23] = dtKex;
-    S[24] = dtchi;
+    S[24] = dtphi;
 
     // The secondary entries. In the second-order formulation, they are not
     // evolved, and the caller may omit the pointer.
     if constexpr (!SecondOrder) {
         double dtAA[3];
-        double iVa = (CCZ4Sa == 0) ? alpha : 1.0;
-
         for (int i = 0; i < 3; i++)
         {
-
-          dtAA[i] = - alpha * AA[i] * ( (2. - CCZ4Sa) * ga + alpha * gaa ) * ( Kex - 2. * CCZ4c * Theta )
-                 + CCZ4s * iVa * ga * II[i]
-                 + BB[i][0]*AA[0]+BB[i][1]*AA[1]+BB[i][2]*AA[2];
+          dtAA[i] = - alpha * AA[i] * ( 2. * ga + alpha * gaa )
+                      * ( Kex - 2. * CCZ4c * Theta )
+                  + CCZ4s * alpha * ga * II[i]
+                  + BB[i][0]*AA[0]+BB[i][1]*AA[1]+BB[i][2]*AA[2];
         }
 
-        double dtBB[3][3];
-
-        for (int j = 0; j < 3; j++)
-        for (int i = 0; i < 3; i++)
+        // Derivative of the advection term beta^k B_k^i of the shift
+        // equation, for the shifting shift only (CCZ4s and CCZ4b are 0 or 1)
+        double dtBB[3][3] = {{0.0}};
+        if (CCZ4s != 0 and CCZ4b != 0)
         {
-            double temp = 0.0;
-            for (int k = 0; k < 3; k++)
-                temp += BB[j][k] * BB[k][i];
-            // Derivative of the advection term beta^k B_k^i of the shift equation
-            dtBB[j][i] = CCZ4s * CCZ4b * temp;
+            for (int j = 0; j < 3; j++)
+            for (int i = 0; i < 3; i++)
+            {
+                double temp = 0.0;
+                for (int k = 0; k < 3; k++)
+                    temp += BB[j][k] * BB[k][i];
+                dtBB[j][i] = temp;
+            }
         }
 
         double dtDD[3][3][3];
@@ -1587,7 +1528,7 @@ static void sourceImplementation(double* S, double* Saux, const double* const Q,
                       + DD[k][l][i] * BB[j][l]
                       + DD[k][l][j] * BB[i][l];
             }
-            dtDD[k][i][j] = - Va * AA[k] * Aex[i][j]
+            dtDD[k][i][j] = - AA[k] * Aex[i][j]
                           - 2./3. * TrBB * DD[k][i][j]
                           - 1./3. * g_cov[i][j] * II[k]
                           + temp;
@@ -1599,8 +1540,8 @@ static void sourceImplementation(double* S, double* Saux, const double* const Q,
         {
             double temp = 0;
             for (int j = 0; j < 3; j++) temp += BB[i][j] * PP[j];
-            dtPP[i] = 1./3. / Vp * ( Va * Kex * AA[i] - CCZ4s * II[i] )
-                    + (1 - CCZ4Sp) * np/3. * (alpha * Kex - TrBB) * PP[i]
+            dtPP[i] = 1./3. * phi * ( Kex * AA[i] - CCZ4s * II[i] )
+                    + 1./3. * (alpha * Kex - TrBB) * PP[i]
                     + temp;
         }
 
@@ -1638,7 +1579,7 @@ static void sourceImplementation(double* S, double* Saux, const double* const Q,
 
 template <bool SecondOrder>
 static void ncpImplementation(double* BgradQ, double* BgradQaux, const double* const Q, const double* const Qaux, const double* const gradQ, const double* const gradQaux, const int normal,
-      const int CCZ4LapseType,
+      const exagrype::ccz4::LapseType CCZ4LapseType,
       const double CCZ4c,
       const double CCZ4e,
       const double CCZ4f,
@@ -1660,20 +1601,19 @@ static void ncpImplementation(double* BgradQ, double* BgradQaux, const double* c
     const double alpha = std::fmax(1e-4,Q[16]);
 
     const double alpha2 = alpha * alpha;
-    // Same slicing-driver mapping as source() and CCZ4PlusScalarKernels.
+    // g(alpha) of the slicing condition (LapseType), as in the source
     double ga  = 0.0;
-    if (CCZ4LapseType == 0)
+    switch (CCZ4LapseType)
     {
-      ga = 1.0;
+      case exagrype::ccz4::LapseType::Harmonic:
+        ga = 1.0;
+        break;
+      case exagrype::ccz4::LapseType::OnePlusLog:
+        ga = 2./alpha;
+        break;
+      case exagrype::ccz4::LapseType::Frozen:
+        break;
     }
-    else if (CCZ4LapseType == 1)
-    {
-      ga  =  2./alpha;
-    }
-
-    const double np = 1.0;
-    const int CCZ4Sa = 0;
-    const int CCZ4Sp = 0;
 
     double gradQin[58][3] = {0};
 
@@ -1693,9 +1633,9 @@ static void ncpImplementation(double* BgradQ, double* BgradQaux, const double* c
                                   {g_contr_12, (Q[0]*Q[5]-Q[2]*Q[2])*invdet, g_contr_23},
                                   {g_contr_13, g_contr_23, (Q[0]*Q[3]-Q[1]*Q[1])*invdet}};
 
-    const double phi = std::fmax(1e-2,pow(Q[24],1.0/np));
-    const double chi  = pow(phi,np);
+    const double phi = std::fmax(1e-2,Q[24]);
     const double phi2 = phi*phi;
+    const double invPhi = 1.0/phi;
 
     double dPP[3][3] = { {gradQin[55][0],gradQin[56][0],gradQin[57][0]},
                          {gradQin[55][1],gradQin[56][1],gradQin[57][1]},
@@ -1747,58 +1687,26 @@ static void ncpImplementation(double* BgradQ, double* BgradQaux, const double* c
         {gradQin[13][2],gradQin[14][2],gradQin[15][2]}
     };
 
-    double Vp = (CCZ4Sp == 0) ? 1.0/np/chi : 1.0;
-
-    const double trdPP = g_contr[0][0] * dPP[0][0]
-                       + g_contr[1][1] * dPP[1][1]
-                       + g_contr[2][2] * dPP[2][2]
-                       + g_contr[0][1] * (dPP[0][1] + dPP[1][0])
-                       + g_contr[0][2] * (dPP[0][2] + dPP[2][0])
-                       + g_contr[1][2] * (dPP[1][2] + dPP[2][1]);
-
     double Riccihat[3][3];
-    for (int i = 0; i < 3; i++)
-    for (int j = i; j < 3; j++)
-    {
-        double temp1 = g_cov[0][i] * dGhat[j][0] + g_cov[0][j] * dGhat[i][0]
-                     + g_cov[1][i] * dGhat[j][1] + g_cov[1][j] * dGhat[i][1]
-                     + g_cov[2][i] * dGhat[j][2] + g_cov[2][j] * dGhat[i][2];
-        double temp2 = g_contr[0][0] * dDD[0][0][i][j]
-                     + g_contr[1][1] * dDD[1][1][i][j]
-                     + g_contr[2][2] * dDD[2][2][i][j]
-                     + g_contr[0][1] * (dDD[0][1][i][j] + dDD[1][0][i][j])
-                     + g_contr[0][2] * (dDD[0][2][i][j] + dDD[2][0][i][j])
-                     + g_contr[1][2] * (dDD[1][2][i][j] + dDD[2][1][i][j]);
-        Riccihat[i][j] = 0.5 * Vp * (dPP[i][j] + dPP[j][i])
-                       + 0.5 * temp1 - temp2 + Vp * g_cov[i][j] * trdPP;
-        Riccihat[j][i] = Riccihat[i][j];
-    }
+    exagrype::ccz4::riccihatNonConservativePart(
+      g_cov, g_contr, dGhat, dDD, dPP, invPhi, Riccihat
+    );
 
-    double trRiccihat = g_contr[0][0] * Riccihat[0][0]
-                      + g_contr[1][1] * Riccihat[1][1]
-                      + g_contr[2][2] * Riccihat[2][2]
-                      + 2.0 * ( g_contr[0][1] * Riccihat[0][1]
-                              + g_contr[0][2] * Riccihat[0][2]
-                              + g_contr[1][2] * Riccihat[1][2] );
-    double TrRiccihat = phi2 * trRiccihat;
-
-    double Va = (CCZ4Sa == 0) ? 1.0 : alpha;
+    const double trRiccihat
+      = exagrype::ccz4::contractSymmetricMatrices(g_contr, Riccihat);
+    const double TrRiccihat = phi2 * trRiccihat;
 
     double DDalpha[3][3];
     for (int i = 0; i < 3; i++)
     for (int j = i; j < 3; j++)
     {
-        DDalpha[i][j] = 0.5 * Va * ( dAA[i][j] + dAA[j][i] );
+        DDalpha[i][j] = 0.5 * ( dAA[i][j] + dAA[j][i] );
         DDalpha[j][i] = DDalpha[i][j];
     }
 
-    double trDDalpha = g_contr[0][0] * DDalpha[0][0]
-                     + g_contr[1][1] * DDalpha[1][1]
-                     + g_contr[2][2] * DDalpha[2][2]
-                     + 2.0 * ( g_contr[0][1] * DDalpha[0][1]
-                             + g_contr[0][2] * DDalpha[0][2]
-                             + g_contr[1][2] * DDalpha[1][2] );
-    double TrDDalpha = phi2 * trDDalpha;
+    const double trDDalpha
+      = exagrype::ccz4::contractSymmetricMatrices(g_contr, DDalpha);
+    const double TrDDalpha = phi2 * trDDalpha;
 
     double SecondOrderTerms[3][3];
     for (int i = 0; i < 3; i++)
@@ -1851,31 +1759,67 @@ static void ncpImplementation(double* BgradQ, double* BgradQaux, const double* c
         }
     };
 
-    double JJ[3];
-    for (int i = 0; i < 3; i++)
-    {
-        JJ[i] = alpha * ( g_contr[0][0] * dAex[i][0][0]
-                        + g_contr[1][1] * dAex[i][1][1]
-                        + g_contr[2][2] * dAex[i][2][2]
-                        + 2.0 * ( g_contr[0][1] * dAex[i][0][1]
-                                + g_contr[0][2] * dAex[i][0][2]
-                                + g_contr[1][2] * dAex[i][1][2] ) );
+    // JJ_k = alpha g^ij d_k Aex_ij, which only the first-order formulation uses
+    double JJ[3] = {0.0, 0.0, 0.0};
+    if constexpr (!SecondOrder) {
+        for (int i = 0; i < 3; i++)
+            JJ[i] = alpha
+                  * exagrype::ccz4::contractSymmetricMatrices(g_contr, dAex[i]);
     }
 
-    double dtGhat[3] = {0};
-    for (int i = 0; i < 3; i++)
+    // The terms with CCZ4s are only evaluated for the shift driver: CCZ4s is
+    // 0 or 1, see
+    // src/exagrype/ccz4/adrs/0001-ccz4-has-58-entries-and-integer-switches.md.
+    // The equations of D and P share sum_l (d_k B_l^l + d_l B_k^l).
+    double traceDB[3] = {0.0, 0.0, 0.0};
+    if constexpr (!SecondOrder)
     {
-        double temp1=0, temp2=0, temp3=0;
-        for (int j = 0; j < 3; j++)
+        if (CCZ4s != 0)
         {
-            temp1 += g_contr[i][j] * ( alpha * (dTheta[j] - 2./3. * dKex[j]) + CCZ4FO * CCZ4s * JJ[j] );
             for (int k = 0; k < 3; k++)
             {
-                temp2 += g_contr[j][k] * dBB[j][k][i];
-                temp3 += g_contr[i][j] * ( dBB[j][k][k] + dBB[k][j][k] );
+                double temp = 0;
+                for (int l = 0; l < 3; l++) temp += dBB[k][l][l] + dBB[l][k][l];
+                traceDB[k] = temp;
             }
         }
-        dtGhat[i] = 2. * temp1 + CCZ4s * temp2 + CCZ4s * 1./6. * temp3;
+    }
+
+    // One loop with three independent sums is faster than reusing traceDB
+    // here: the sums in temp3 are the same for all i, and the compiler
+    // computes them once. The second-order kernel is faster if it always
+    // evaluates the terms with CCZ4s (measured,
+    // src/exagrype/ccz4/adrs/0009-the-kernels-do-few-operations.md).
+    double dtGhat[3] = {0};
+    if (SecondOrder or CCZ4s != 0)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            double temp1=0, temp2=0, temp3=0;
+            for (int j = 0; j < 3; j++)
+            {
+                temp1 += g_contr[i][j]
+                       * ( alpha * (dTheta[j] - 2./3. * dKex[j])
+                         + CCZ4FO * CCZ4s * JJ[j] );
+                for (int k = 0; k < 3; k++)
+                {
+                    temp2 += g_contr[j][k] * dBB[j][k][i];
+                    temp3 += g_contr[i][j] * ( dBB[j][k][k] + dBB[k][j][k] );
+                }
+            }
+            dtGhat[i] = 2. * temp1 + CCZ4s * temp2 + CCZ4s * (1./6.) * temp3;
+        }
+    }
+    else
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            double temp1=0;
+            for (int j = 0; j < 3; j++)
+                temp1 += g_contr[i][j]
+                       * ( alpha * (dTheta[j] - 2./3. * dKex[j]) );
+            dtGhat[i] = 2. * temp1;
+        }
     }
 
     double dtmyb[3];
@@ -1926,29 +1870,49 @@ static void ncpImplementation(double* BgradQ, double* BgradQaux, const double* c
     // evolved, and the caller may omit the pointer.
     if constexpr (!SecondOrder) {
         double dtAA[3] = {0};
-        double iVa = (CCZ4Sa == 0) ? alpha : 1.0;
 
         for (int i = 0; i < 3; i++)
         {
-            dtAA[i] = -alpha * iVa * ga * ( dKex[i] - 2. * CCZ4c * dTheta[i] )
-                    - CCZ4s * iVa * ga * JJ[i];
+            dtAA[i] = -alpha2 * ga * ( dKex[i] - 2. * CCZ4c * dTheta[i] )
+                    - CCZ4s * alpha * ga * JJ[i];
         }
 
-        double dtBB[3][3] = {{CCZ4f*gradQin[20][0],CCZ4f*gradQin[21][0],CCZ4f*gradQin[22][0]},
-                             {CCZ4f*gradQin[20][1],CCZ4f*gradQin[21][1],CCZ4f*gradQin[22][1]},
-                             {CCZ4f*gradQin[20][2],CCZ4f*gradQin[21][2],CCZ4f*gradQin[22][2]}};
-        for (int j = 0; j < 3; j++)
-        for (int i = 0; i < 3; i++)
+        // The equation of B_j^i holds the shift driver f d_j b^i and the mu
+        // term, which damps the curl constraints d_j P_k - d_k P_j and
+        // d_j D_mkl - d_m D_jkl. Both are multiplied by CCZ4s.
+        double dtBB[3][3] = {{0.0}};
+        if (CCZ4s != 0)
         {
-            double temp1=0, temp2=0;
-            for (int k = 0; k < 3; k++)
+            for (int j = 0; j < 3; j++)
+            for (int i = 0; i < 3; i++) dtBB[j][i] = CCZ4f * gradQin[20+i][j];
+
+            if (CCZ4mu != 0.0)
             {
-                temp1 += g_contr[i][k] * (dPP[j][k] - dPP[k][j]);
-                for (int l = 0; l < 3; l++)
-                for (int m = 0; m < 3; m++) temp2 += g_contr[i][k] * g_contr[l][m] * (dDD[j][m][k][l] - dDD[m][j][k][l]);
+                // sum_lm g^lm (d_j D_mkl - d_m D_jkl), contracted once
+                // instead of for every i
+                double curlD[3][3];
+                for (int j = 0; j < 3; j++)
+                for (int k = 0; k < 3; k++)
+                {
+                    double temp = 0;
+                    for (int l = 0; l < 3; l++)
+                    for (int m = 0; m < 3; m++)
+                        temp += g_contr[l][m]
+                              * (dDD[j][m][k][l] - dDD[m][j][k][l]);
+                    curlD[j][k] = temp;
+                }
+                for (int j = 0; j < 3; j++)
+                for (int i = 0; i < 3; i++)
+                {
+                    double temp1=0, temp2=0;
+                    for (int k = 0; k < 3; k++)
+                    {
+                        temp1 += g_contr[i][k] * (dPP[j][k] - dPP[k][j]);
+                        temp2 += g_contr[i][k] * curlD[j][k];
+                    }
+                    dtBB[j][i] += CCZ4mu * alpha2 * (invPhi * temp1 - temp2);
+                }
             }
-            dtBB[j][i] += CCZ4mu * alpha2 * (Vp * temp1 - temp2);
-            dtBB[j][i] *= CCZ4s;
         }
 
         double dtDD[3][3][3];
@@ -1956,23 +1920,30 @@ static void ncpImplementation(double* BgradQ, double* BgradQaux, const double* c
         for (int i = 0; i < 3; i++)
         for (int j = i; j < 3; j++)
         {
-            double temp1=0, temp2=0;
-            for (int l = 0; l < 3; l++)
+            dtDD[k][i][j] = -alpha * dAex[k][i][j]
+                          + 1./3. * g_cov[i][j] * JJ[k];
+        }
+        if (CCZ4s != 0)
+        {
+            for (int k = 0; k < 3; k++)
+            for (int i = 0; i < 3; i++)
+            for (int j = i; j < 3; j++)
             {
-                temp1 += g_cov[i][j]* (dBB[k][l][l] + dBB[l][k][l]);
-                temp2 += g_cov[l][i]* (dBB[k][j][l] + dBB[j][k][l]) + g_cov[l][j] * (dBB[k][i][l]+dBB[i][k][l]);
+                double temp2=0;
+                for (int l = 0; l < 3; l++)
+                    temp2 += g_cov[l][i] * (dBB[k][j][l] + dBB[j][k][l])
+                           + g_cov[l][j] * (dBB[k][i][l] + dBB[i][k][l]);
+                dtDD[k][i][j] += 1./4. * temp2
+                               - 1./6. * g_cov[i][j] * traceDB[k];
             }
-            dtDD[k][i][j] = -alpha * dAex[k][i][j] + 1./3. * g_cov[i][j] * JJ[k]
-                          - CCZ4s * 1./6. * temp1 + CCZ4s * 1./4. * temp2;
         }
 
         double dtPP[3];
         for (int i = 0; i < 3; i++)
+            dtPP[i] = 1./3. * phi * (alpha * dKex[i] + CCZ4s * JJ[i]);
+        if (CCZ4s != 0)
         {
-            double temp=0;
-            for (int j = 0; j < 3; j++) temp += dBB[i][j][j] + dBB[j][i][j];
-            dtPP[i] = 1./3./Vp * (alpha * dKex[i] + CCZ4s * JJ[i])
-                    - CCZ4s * 1./6./Vp * temp;
+            for (int i = 0; i < 3; i++) dtPP[i] -= 1./6. * phi * traceDB[i];
         }
 
         for (int i = 0; i < 3; i++) BgradQaux[i] = -dtAA[i];
@@ -2009,28 +1980,62 @@ static void ncpImplementation(double* BgradQ, double* BgradQaux, const double* c
 
 
 void exagrype::ccz4::ncpFirstOrder(double* BgradQ, double* BgradQaux, const double* const Q, const double* const Qaux, const double* const gradQ, const double* const gradQaux, const int normal,
-  const int CCZ4LapseType, const double CCZ4c, const double CCZ4e, const double CCZ4f, const int CCZ4b, const int CCZ4s, const double CCZ4mu
+  const exagrype::ccz4::LapseType CCZ4LapseType,
+  const double CCZ4c,
+  const double CCZ4e,
+  const double CCZ4f,
+  const int CCZ4b,
+  const int CCZ4s,
+  const double CCZ4mu
 ) {
   ncpImplementation<false>(BgradQ, BgradQaux, Q, Qaux, gradQ, gradQaux, normal, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4mu);
 }
 
 
 void exagrype::ccz4::ncpSecondOrder(double* BgradQ, const double* const Q, const double* const Qaux, const double* const gradQ, const double* const gradQaux, const int normal,
-  const int CCZ4LapseType, const double CCZ4c, const double CCZ4e, const double CCZ4f, const int CCZ4b, const int CCZ4s, const double CCZ4mu
+  const exagrype::ccz4::LapseType CCZ4LapseType,
+  const double CCZ4c,
+  const double CCZ4e,
+  const double CCZ4f,
+  const int CCZ4b,
+  const int CCZ4s,
+  const double CCZ4mu
 ) {
   ncpImplementation<true>(BgradQ, nullptr, Q, Qaux, gradQ, gradQaux, normal, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4mu);
 }
 
 
 void exagrype::ccz4::sourceFirstOrder(double* S, double* Saux, const double* const Q, const double* const Qaux,
-  const int CCZ4LapseType, const double CCZ4c, const double CCZ4e, const double CCZ4f, const int CCZ4b, const int CCZ4s, const double CCZ4itau, const double CCZ4eta, const double CCZ4k1, const double CCZ4k2, const double CCZ4k3
+  const exagrype::ccz4::LapseType CCZ4LapseType,
+  const double CCZ4c,
+  const double CCZ4e,
+  const double CCZ4f,
+  const int CCZ4b,
+  const int CCZ4s,
+  const double CCZ4itau,
+  const double CCZ4eta,
+  const double CCZ4k1,
+  const int CCZ4k1Rescaled,
+  const double CCZ4k2,
+  const double CCZ4k3
 ) {
-  sourceImplementation<false>(S, Saux, Q, Qaux, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k2, CCZ4k3);
+  sourceImplementation<false>(S, Saux, Q, Qaux, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k1Rescaled, CCZ4k2, CCZ4k3);
 }
 
 
 void exagrype::ccz4::sourceSecondOrder(double* S, const double* const Q, const double* const Qaux,
-  const int CCZ4LapseType, const double CCZ4c, const double CCZ4e, const double CCZ4f, const int CCZ4b, const int CCZ4s, const double CCZ4itau, const double CCZ4eta, const double CCZ4k1, const double CCZ4k2, const double CCZ4k3
+  const exagrype::ccz4::LapseType CCZ4LapseType,
+  const double CCZ4c,
+  const double CCZ4e,
+  const double CCZ4f,
+  const int CCZ4b,
+  const int CCZ4s,
+  const double CCZ4itau,
+  const double CCZ4eta,
+  const double CCZ4k1,
+  const int CCZ4k1Rescaled,
+  const double CCZ4k2,
+  const double CCZ4k3
 ) {
-  sourceImplementation<true>(S, nullptr, Q, Qaux, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k2, CCZ4k3);
+  sourceImplementation<true>(S, nullptr, Q, Qaux, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k1Rescaled, CCZ4k2, CCZ4k3);
 }
