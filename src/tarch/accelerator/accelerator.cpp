@@ -1,6 +1,7 @@
 #include "accelerator.h"
 
 #include "tarch/Assertions.h"
+#include "tarch/memory/MemoryManager.h"
 
 #include <cstring>
 
@@ -46,4 +47,31 @@ std::size_t tarch::padSizeToAlignment(std::size_t size, std::size_t alignment) {
   // Pad to nearest multiple of alignment.
   int padding = size % alignment == 0 ? 0 : alignment - (size % alignment);
   return size + padding;
+}
+
+void* tarch::internal::allocateRawData(
+  std::size_t                   size,
+  MemoryLocation                location,
+  int                           device,
+  tarch::memory::AllocationMode mode
+) {
+  if (mode == tarch::memory::AllocationMode::Native) {
+    return allocateRawData(size, location, device);
+  }
+  assertion2(location == MemoryLocation::Heap, size, toString(location));
+  return tarch::memory::MemoryManager::getInstance().allocateRawData(size);
+}
+
+void tarch::freeMemory(
+  void*                         data,
+  MemoryLocation                location,
+  int                           device,
+  tarch::memory::AllocationMode mode
+) {
+  if (mode == tarch::memory::AllocationMode::Native) {
+    freeMemory(data, location, device);
+    return;
+  }
+  assertion1(location == MemoryLocation::Heap, toString(location));
+  tarch::memory::MemoryManager::getInstance().free(data);
 }

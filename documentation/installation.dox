@@ -106,7 +106,7 @@ compilers, linkers and both compiler and linker flags can be changed by
 resetting the corresponding environment variables (such as `CXX` or
 `LDFLAGS` or `CCFLAGS`) *prior* to the configure call. Alternatively,
 you can pass the variables to be used to `configure` through arguments
-(`./configure CXX=icpc ...`, e.g.). Please consult the `--help` output
+(`./configure CXX=icpc CXXFLAGS="-xHost ..." ...`, e.g.). Please consult the `--help` output
 for details.
 
 Most Linux tools prefer you to specify a dedicated installation

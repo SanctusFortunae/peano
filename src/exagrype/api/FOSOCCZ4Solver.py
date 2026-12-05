@@ -350,12 +350,18 @@ class FOSOCCZ4Solver(CCZ4SolverBase):
         return sum(cls.DerivativeUnknowns.values())
 
     def _ncp_implementation(self) -> str:
-        """! The secondary entries are the auxiliary variables"""
-        return """
+        """!
+
+        The secondary entries are the auxiliary variables. The names of their
+        pointers are the ones which the set of the derivatives gives to the
+        arguments of the generated PDE terms.
+
+        """
+        return f"""
   ::exagrype::ccz4::ncpSecondOrder(
     BTimesDeltaQ,
-    Q, derivatives,
-    deltaQ, deltaDerivatives,
+    Q, {self.derivatives.argument_name},
+    deltaQ, {self.derivatives.delta_argument_name},
     normal, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4mu
   );
 """
@@ -365,8 +371,8 @@ class FOSOCCZ4Solver(CCZ4SolverBase):
   tarch::memset(S, 0, {sum(self.Unknowns.values())} * sizeof(double));
   ::exagrype::ccz4::sourceSecondOrder(
     S,
-    Q, derivatives,
-    CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k2, CCZ4k3
+    Q, {self.derivatives.argument_name},
+    CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k1Rescaled, CCZ4k2, CCZ4k3
   );
 """
 

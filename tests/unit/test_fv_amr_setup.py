@@ -81,7 +81,7 @@ def test_adapt_mesh_task_hosts_criterion_and_initialisation(tmp_path):
     ]
     criterion, initialisation = action_sets
     ActionSet = peano4.api.solversteps.ActionSet
-    body = criterion.get_body_of_operation(ActionSet.OPERATION_TOUCH_CELL_FIRST_TIME)
+    body = criterion.get_body_of_operation(criterion.CRITERION_OPERATION)
     assert "refineErasePointwisely(" in body
     assert (
         "::exahype2::RefinementCommand command = ::exahype2::RefinementCommand::Keep;"

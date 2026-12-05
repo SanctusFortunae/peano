@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Device.h"
+#include "tarch/memory/AllocationMode.h"
 
 #include "tarch/multicore/multicore.h"
 #include "tarch/compiler/CompilerSpecificSettings.h"
@@ -81,6 +82,13 @@ namespace tarch {
       MemoryLocation location,
       int            device
     );
+
+    void* allocateRawData(
+      std::size_t            size,
+      MemoryLocation         location,
+      int                    device,
+      memory::AllocationMode mode
+    );
   } // namespace internal
 
   /**
@@ -91,20 +99,33 @@ namespace tarch {
    * For memory allocation on accelerators, passing a device id >= 0 is necessary.
    *
    *
+   * By default, the data stems from the system, and the caller is free to
+   * handle its memory as it sees fit. Compute kernels use this default. With
+   * memory::AllocationMode::Recycle, the data comes from Peano's memory pool
+   * tarch::memory::MemoryManager instead, which Peano's data management does,
+   * e.g. the generated data classes of cells and faces. The pool serves
+   * MemoryLocation::Heap only. Pooled data has to be released through
+   * freeMemory() with the same mode.
+   *
    * @param count Number of elements to allocate memory for.
    * @param location Location on where to allocate the memory.
    * @param device (Optional) device id for memory allocation on accelerators.
+   *   The pool ignores it, as it holds host memory.
+   * @param mode (Optional) memory::AllocationMode::Recycle picks the memory
+   *   pool, memory::AllocationMode::Native (default) the system.
   */
   template <class T = double>
   T* allocateMemory(
     std::size_t count,
     MemoryLocation location,
-    int device = accelerator::Device::HostDevice
+    int device = accelerator::Device::HostDevice,
+    memory::AllocationMode mode = memory::AllocationMode::Native
 ) {
     return reinterpret_cast<T*>(internal::allocateRawData(
       count * sizeof(T),
       location,
-      device
+      device,
+      mode
     ));
   }
 
@@ -121,6 +142,21 @@ namespace tarch {
     void* data,
     MemoryLocation location,
     int device = accelerator::Device::HostDevice
+  );
+
+  /**
+   * Counterpart of allocateMemory() with a memory::AllocationMode: mode has
+   * to be the one of the allocation. With memory::AllocationMode::Native, this
+   * is freeMemory() without a mode, which is the one to release such data.
+   * Releasing pooled data without memory::AllocationMode::Recycle corrupts
+   * the pool, and this is only detected once the system hands out the same
+   * address to the pool again.
+   */
+  void freeMemory(
+    void*                  data,
+    MemoryLocation         location,
+    int                    device,
+    memory::AllocationMode mode
   );
 
   std::size_t padSizeToAlignment(std::size_t size, std::size_t alignment);

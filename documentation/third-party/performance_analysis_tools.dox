@@ -15,7 +15,7 @@ and the compiler names should be prefixed with scorep-. For an Intel toolchain
 with autotools this looks like:
 
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-SCOREP_WRAPPER=off ./configure CC=scorep-icx CXX=scorep-icpx ...
+SCOREP_WRAPPER=off ./configure CC=scorep-icx CXX=scorep-icpx CXXFLAGS="-xHost ..." ...
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ### Score-P variants

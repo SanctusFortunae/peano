@@ -23,6 +23,11 @@ def _solver(quantities=None, sigma=8.0, rk_order=2):
 
 
 def _construct_time_step(solver, directory):
+    """!
+    Let the scheme construct the time step without the realisation of the
+    solver, which registers the kernel terms first
+    """
+    solver._register_kernel_terms()
     exahype2_project = types.SimpleNamespace(periodic_BC=[True, True, True])
     peano_project = peano4.api.Project(["probe"], "probe", str(directory))
     time_step = peano4.api.taskgraph.Graph()
