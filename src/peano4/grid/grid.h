@@ -192,18 +192,18 @@ namespace peano4 {
      *   rankdir=TB; node [shape=box, fontsize=10]; edge [fontsize=9];
      *   add [label="cell asks for refinement\n(e.g. exahype2::RefinementControl::addCommand())"];
      *   event [label="event = unscaled box of the cell\n+ triggering cell size"];
-     *   merge [label="peano4::grid::merge()\nfinds neighbours with slightly enlarged copies,\nfuses the unscaled boxes,\nkeeps the maximum triggering cell size"];
+     *   merge [label="peano4::grid::merge()\nfinds neighbours with copies enlarged by 10%,\nfuses the unscaled boxes,\nkeeps the maximum triggering cell size"];
      *   boundary [shape=diamond, label="merged box touches\ndomain boundary?"];
-     *   large [shape=diamond, label="all faces >= k times\ntriggering cell size?"];
+     *   single [shape=diamond, label="box is one\nsingle cell?"];
      *   shrink [label="shrink slightly"];
      *   expand [label="expand by 10%"];
      *   eval [label="Spacetree::evaluateGridControlEvents()"];
      *   add -> event -> merge;
      *   merge -> boundary [label="  postprocessMergedRefinementBoxes()\n  (very last step)"];
      *   boundary -> expand [label="yes"];
-     *   boundary -> large [label="no"];
-     *   large -> shrink [label="yes"];
-     *   large -> expand [label="no"];
+     *   boundary -> single [label="no"];
+     *   single -> expand [label="yes"];
+     *   single -> shrink [label="no"];
      *   shrink -> eval; expand -> eval;
      * }
      * @enddot
@@ -220,17 +220,17 @@ namespace peano4 {
      *
      * Two boxes of adjacent cells share a face, but only up to floating point
      * accuracy. merge() therefore works with copies of the boxes which are
-     * slightly enlarged (internal::enlargeForMerger(), by
-     * internal::MergerEnlargement times the triggering cell size), so
-     * round-off never decides whether two boxes are merged. The merged box
+     * enlarged by 10% of the triggering cell size (internal::enlargeForMerger()
+     * with internal::MergerEnlargement), so round-off never decides whether
+     * two boxes are merged. The enlargement is temporary. The merged box
      * however is built from the original boxes (internal::createBoundingBoxEvent()),
      * i.e. it is the exact union of the unscaled boxes, and it carries the
      * maximum triggering cell size of all boxes which it fuses.
      *
      * Consider three requests A, B and C, where A and B are adjacent. merge()
      * yields X and C, where X is the union of A and B. This routine then
-     * shrinks X, as it spans at least k cells along each axis, while C is a
-     * single cell and hence expanded:
+     * shrinks X, as it spans more than one cell, while C is a single cell and
+     * hence expanded:
      *
      * @dot
      * digraph RefinementBoxExample {
@@ -241,8 +241,8 @@ namespace peano4 {
      *   Xs [label="X shrunk slightly:\nstrictly inside A u B"];
      *   Ce [label="C expanded by 10%:\noverlaps its neighbours"];
      *   A -> X; B -> X; C -> C2 [label="merge()"];
-     *   X -> Xs [label="faces >= k cells"];
-     *   C2 -> Ce [label="faces < k cells"];
+     *   X -> Xs [label="more than one cell"];
+     *   C2 -> Ce [label="single cell"];
      * }
      * @enddot
      *
@@ -304,8 +304,8 @@ namespace peano4 {
      * }
      * @enddot
      *
-     * A merged box whose faces all span at least MinCellsForShrink (k>=2)
-     * times its triggering cell size hence shrinks: Each face moves inwards
+     * A merged box which spans more than one cell hence shrinks, even if it
+     * is only one cell thick along some axes: Each face moves inwards
      * by RelativeShrink times the triggering cell size. The box then lies
      * strictly inside the union of the cells which have asked for refinement,
      * and it no longer touches their neighbours. As the triggering cell size
@@ -317,14 +317,17 @@ namespace peano4 {
      * out of the box.
      *
      *
-     * ## Why small boxes and boundary boxes are expanded
+     * ## Why single-cell boxes and boundary boxes are expanded
      *
-     * A box which spans fewer than k cells along at least one axis stems from
-     * an isolated request or from a thin layer of requests. We do not shrink
-     * these, but expand them: Each face moves outwards by RelativeExpansion/2
-     * times the triggering cell size, i.e. the box of a single cell grows by
-     * 10% with the default. The box then overlaps all neighbours of its cells,
-     * i.e. such requests keep the aggressive @f$ 5^d @f$ footprint from above.
+     * The 10% enlargement of the merger is applied for good only to the final
+     * boxes which consist of one single cell, i.e. to isolated requests which
+     * have not been merged with any other one. A box counts as a single cell
+     * if it is narrower than 1.5 times its triggering cell size along every
+     * axis, as boxes are unions of whole cells. We do not shrink these, but
+     * expand them: Each face moves outwards by RelativeExpansion/2 times the
+     * triggering cell size, i.e. the box grows by 10% with the default. The
+     * box then overlaps all neighbours of the cell, i.e. isolated requests
+     * keep the aggressive @f$ 5^d @f$ footprint from above.
      *
      * The same holds for every box which overlaps with or touches the domain
      * boundary, whatever its size. We want the mesh always to refine
@@ -359,11 +362,9 @@ namespace peano4 {
      * @param domainOffset Offset of the global computational domain, i.e. not of
      *   the tree's local subdomain.
      * @param domainWidth Width of the global computational domain.
-     * @param MinCellsForShrink Factor k>=2: A box is only shrunk if all of its
-     *   faces are at least k times its triggering cell size.
-     * @param RelativeShrink Distance by which each face of a large box moves
+     * @param RelativeShrink Distance by which each face of a multi-cell box moves
      *   inwards, relative to the triggering cell size.
-     * @param RelativeExpansion Amount by which a small or boundary box grows
+     * @param RelativeExpansion Amount by which a single-cell or boundary box grows
      *   along each axis, relative to the triggering cell size.
      * @return Postprocessed refinement events plus the unaltered erase events.
      */
@@ -371,7 +372,6 @@ namespace peano4 {
       std::vector<GridControlEvent>                events,
       const tarch::la::Vector<Dimensions, double>& domainOffset,
       const tarch::la::Vector<Dimensions, double>& domainWidth,
-      const double                                 MinCellsForShrink = 2.0,
       const double                                 RelativeShrink    = 0.01,
       const double                                 RelativeExpansion = 0.1
     );
@@ -598,11 +598,12 @@ namespace peano4 {
        * Enlargement of the boxes within the merger, relative to their
        * triggering cell size. See enlargeForMerger().
        */
-      constexpr double MergerEnlargement = 0.01;
+      constexpr double MergerEnlargement = 0.1;
 
       /**
        * Copy of an event whose box is enlarged by MergerEnlargement times its
-       * triggering cell size along each face
+       * triggering cell size along each axis, i.e. each face moves outwards by
+       * half of this
        *
        * The events which the codes issue describe the unscaled boxes of the
        * cells that have asked for refinement. Two boxes of adjacent cells hence

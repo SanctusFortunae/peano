@@ -256,6 +256,13 @@ void peano4::grid::tests::GridControlEventTest::testPostprocessMergedRefinementB
   // into one box which spans two cells along each axis, so it is shrunk
   dfor2(k) events.push_back(cellEvent(tarch::la::Vector<Dimensions, int>(9) + k));
   enddforx
+  // Slab of two cells along x at (12,9,...) and (13,9,...), i.e. [1,1+2h]x[0,h]^(d-1):
+  // one cell thick, but more than one cell, so it is shrunk
+  for (int i = 12; i <= 13; i++) {
+    tarch::la::Vector<Dimensions, int> index(9);
+    index(0) = i;
+    events.push_back(cellEvent(index));
+  }
   // Isolated cell at (15,15,...), i.e. [2,2+h]^d: expanded
   events.push_back(cellEvent(tarch::la::Vector<Dimensions, int>(15)));
   // Isolated cell at the domain boundary: expanded
@@ -270,11 +277,11 @@ void peano4::grid::tests::GridControlEventTest::testPostprocessMergedRefinementB
   ));
 
   const std::vector<GridControlEvent> merged = peano4::grid::merge(events);
-  validateEqualsWithParams1(merged.size(), 4, peano4::grid::toString(merged));
+  validateEqualsWithParams1(merged.size(), 5, peano4::grid::toString(merged));
   const std::vector<GridControlEvent> postprocessed = peano4::grid::postprocessMergedRefinementBoxes(
     merged, domainOffset, domainWidth
   );
-  validateEqualsWithParams1(postprocessed.size(), 4, peano4::grid::toString(postprocessed));
+  validateEqualsWithParams1(postprocessed.size(), 5, peano4::grid::toString(postprocessed));
 
   int checked = 0;
   for (const auto& event : postprocessed) {
@@ -282,14 +289,23 @@ void peano4::grid::tests::GridControlEventTest::testPostprocessMergedRefinementB
       validateWithParams1(tarch::la::equals(event.getOffset(), 4.0), event.toString());
       validateWithParams1(tarch::la::equals(event.getWidth(), 1.0), event.toString());
       checked++;
-    } else if (tarch::la::equals(event.getTriggeringCellSize(), h) and event.getOffset(0) > -0.5 and event.getOffset(0) < 1.0) {
+    } else if (event.getOffset(0) > -0.5 and event.getOffset(0) < 0.5) {
       // Block: unscaled union [0,2h]^d, each face moves inwards by 1% of h
       for (int d = 0; d < Dimensions; d++) {
         validateNumericalEqualsWithParams1(event.getOffset(d), 0.01 * h, event.toString());
         validateNumericalEqualsWithParams1(event.getWidth(d), 2.0 * h - 0.02 * h, event.toString());
       }
       checked++;
-    } else if (event.getOffset(0) > 1.0) {
+    } else if (event.getOffset(0) > 0.5 and event.getOffset(0) < 1.5) {
+      // Slab: unscaled union [1,1+2h]x[0,h]^(d-1), each face moves inwards by 1% of h
+      validateNumericalEqualsWithParams1(event.getOffset(0), 1.0 + 0.01 * h, event.toString());
+      validateNumericalEqualsWithParams1(event.getWidth(0), 2.0 * h - 0.02 * h, event.toString());
+      for (int d = 1; d < Dimensions; d++) {
+        validateNumericalEqualsWithParams1(event.getOffset(d), 0.01 * h, event.toString());
+        validateNumericalEqualsWithParams1(event.getWidth(d), h - 0.02 * h, event.toString());
+      }
+      checked++;
+    } else if (event.getOffset(0) > 1.5) {
       // Isolated interior cell [2,2+h]^d grows by 10% of h
       for (int d = 0; d < Dimensions; d++) {
         validateNumericalEqualsWithParams1(event.getOffset(d), 2.0 - 0.05 * h, event.toString());
@@ -305,7 +321,7 @@ void peano4::grid::tests::GridControlEventTest::testPostprocessMergedRefinementB
       checked++;
     }
   }
-  validateEquals(checked, 4);
+  validateEquals(checked, 5);
 }
 
 void peano4::grid::tests::GridControlEventTest::run() {

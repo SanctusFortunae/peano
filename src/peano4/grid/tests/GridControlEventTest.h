@@ -114,13 +114,13 @@ peano4::grid::merge(...)  merge two adjacent events ((refinementControl=Refine,o
     void testMergeDoesNotFillGaps();
 
     /**
-     * postprocessMergedRefinementBoxes() has to pull a merged refinement box
-     * of padded cells back into these cells, so it does not overlap with
-     * their neighbours anymore, but it has to keep boxes that touch the
-     * domain boundary and erase events unaltered.
+     * merge() and postprocessMergedRefinementBoxes() on unscaled cell boxes
      *
-     * The setup mirrors exahype2::RefinementControl: Two adjacent cells of
-     * width 1, each padded by 1%, are merged into one box and then shrunk.
+     * The events mirror exahype2::RefinementControl, i.e. unscaled cells of
+     * size 1/3 whose faces are subject to round-off. A block of 2^d cells and
+     * a slab of two cells, which is one cell thick, are merged and shrunk
+     * strictly into their cells. An isolated cell and a cell at the domain
+     * boundary are expanded by 10%. An erase event stays unaltered.
      */
     void testPostprocessMergedRefinementBoxes();
   public:

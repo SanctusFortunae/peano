@@ -186,12 +186,10 @@ std::vector<peano4::grid::GridControlEvent> peano4::grid::postprocessMergedRefin
   std::vector<GridControlEvent>                events,
   const tarch::la::Vector<Dimensions, double>& domainOffset,
   const tarch::la::Vector<Dimensions, double>& domainWidth,
-  const double                                 MinCellsForShrink,
   const double                                 RelativeShrink,
   const double                                 RelativeExpansion
 ) {
   logTraceInWith1Argument("postprocessMergedRefinementBoxes(...)", events.size());
-  assertion1(MinCellsForShrink >= 2.0, MinCellsForShrink);
 
   for (auto& event : events) {
     if (event.getRefinementControl() != GridControlEvent::RefinementControl::Refine) {
@@ -199,21 +197,21 @@ std::vector<peano4::grid::GridControlEvent> peano4::grid::postprocessMergedRefin
     }
 
     bool touchesDomainBoundary = false;
-    bool isLargeEnough         = true;
+    bool isSingleCell          = true;
     for (int d = 0; d < Dimensions; d++) {
       assertion1(tarch::la::greater(event.getTriggeringCellSize(d), 0.0), event.toString());
       touchesDomainBoundary |= tarch::la::smallerEquals(event.getOffset(d), domainOffset(d));
       touchesDomainBoundary |= tarch::la::greaterEquals(
         event.getOffset(d) + event.getWidth(d), domainOffset(d) + domainWidth(d)
       );
-      isLargeEnough &= tarch::la::greaterEquals(
-        event.getWidth(d), MinCellsForShrink * event.getTriggeringCellSize(d)
-      );
+      // Boxes are unions of whole cells, i.e. a box which is narrower than
+      // 1.5 cells along every axis is one single cell
+      isSingleCell &= event.getWidth(d) < 1.5 * event.getTriggeringCellSize(d);
     }
 
     // Shrink by a positive margin, expand by a negative one
-    const double relativeMargin = (isLargeEnough and not touchesDomainBoundary) ? RelativeShrink
-                                                                                 : -0.5 * RelativeExpansion;
+    const double relativeMargin = (isSingleCell or touchesDomainBoundary) ? -0.5 * RelativeExpansion
+                                                                          : RelativeShrink;
     for (int d = 0; d < Dimensions; d++) {
       const double margin = relativeMargin * event.getTriggeringCellSize(d);
       event.setOffset(d, event.getOffset(d) + margin);
@@ -223,7 +221,7 @@ std::vector<peano4::grid::GridControlEvent> peano4::grid::postprocessMergedRefin
       "postprocessMergedRefinementBoxes(...)",
       (relativeMargin > 0.0 ? "shrunk" : "expanded")
         << " refinement box to " << event.toString() << " (touches boundary=" << touchesDomainBoundary
-        << ", large enough=" << isLargeEnough << ")"
+        << ", single cell=" << isSingleCell << ")"
     );
   }
 
@@ -502,7 +500,7 @@ bool peano4::grid::internal::refinementEventOverrulesCoarsening(
 peano4::grid::GridControlEvent peano4::grid::internal::enlargeForMerger(const peano4::grid::GridControlEvent& event) {
   GridControlEvent result = event;
   for (int d = 0; d < Dimensions; d++) {
-    const double margin = MergerEnlargement * event.getTriggeringCellSize(d);
+    const double margin = 0.5 * MergerEnlargement * event.getTriggeringCellSize(d);
     result.setOffset(d, event.getOffset(d) - margin);
     result.setWidth(d, event.getWidth(d) + 2.0 * margin);
   }
