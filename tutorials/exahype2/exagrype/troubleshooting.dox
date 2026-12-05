@@ -13,7 +13,7 @@ Also please make sure you set the compiler correctly:
 
 ~~~~~~~~~~~~~~~~~~~~~~~
 export I_MPI_CXX=icpx
-./configure CC=icx CXX=icpx --with-mpi=mpiicpx --with-multithreading=omp CXXFLAGS="......
+./configure CC=icx CXX=icpx --with-mpi=mpiicpx --with-multithreading=omp CXXFLAGS="-xHost ......
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 We provide a list of the modules you need to load on COSMA/DINE as an example in \ref tutorials_exahype2_applications_exagrype_clusters. For more information on dependencies and prerequisites, please check the page \ref page_installation_home.

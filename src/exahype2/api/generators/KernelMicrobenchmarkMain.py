@@ -399,16 +399,16 @@ void runBenchmarks(int numberOfPatches, int launchingThreads) {
             else{
               std::function<void(const tarch::la::Vector<Dimensions, double>&, double* __restrict__)> initFunction =
               [&](const tarch::la::Vector<Dimensions, double>& x, double* __restrict__ I) -> void {
-                  repositories::instanceOfEulerFVSmooth.initPointWisely(x, I);
+                  repositories::{{SOLVER_INSTANCE}}.initPointWisely(x, I);
               };
               cpp::flattened::EulerFVSmooth_initialiseFullPatch(patchData.QIn[i], patchData.cellCentre[i], patchData.cellSize[i], initFunction);
             }
           #else
             std::function<void(const tarch::la::Vector<Dimensions, double>&, double* __restrict__)> initFunction =
             [&](const tarch::la::Vector<Dimensions, double>& x, double* __restrict__ I) -> void {
-                repositories::instanceOfEulerFVSmooth.initPointWisely(x, I);
+                repositories::{{SOLVER_INSTANCE}}.initPointWisely(x, I);
             };
-            cpp::flattened::EulerFVSmooth_initialiseFullPatch(patchData.QIn[i], patchData.cellCentre[i], patchData.cellSize[i], initFunction);
+            cpp::flattened::{{SOLVER_NAME}}_initialiseFullPatch(patchData.QIn[i], patchData.cellCentre[i], patchData.cellSize[i], initFunction);
           #endif
           
           std::memset(

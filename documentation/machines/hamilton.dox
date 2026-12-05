@@ -63,7 +63,7 @@ Also ```-ffast-math``` seems not to work anymore.
 
 A good starting point for configuration is
 ~~~~~~~~~~~~~~~~~~~~~~
-./configure CXX=icpx CC=icx CXXFLAGS="-std=c++20 -O3 -mtune=native -march=native -fma -fomit-frame-pointer -fno-exceptions -Wno-unknown-attributes -Wno-gcc-compat" LDFLAGS="" --enable-mghype --enable-exahype --enable-blockstructured --enable-finiteelements --enable-loadbalancing
+./configure CXX=icpx CC=icx CXXFLAGS="-xHost -std=c++20 -O3 -mtune=native -march=native -fma -fomit-frame-pointer -fno-exceptions -Wno-unknown-attributes -Wno-gcc-compat" LDFLAGS="" --enable-mghype --enable-exahype --enable-blockstructured --enable-finiteelements --enable-loadbalancing
 ~~~~~~~~~~~~~~~~~~~~~~
 
 ### Enable OpenMP
@@ -73,7 +73,7 @@ Using ```-fiopenmp``` instead of ```fopenmp``` enables Intel's OpenMP runtime in
 of a more generic version.
 Also add ```--with-multithreading=omp``` to the configure statement, giving
 ~~~~~~~~~~~~~~~~~~~~~~
-./configure CXX=icpx CC=icx --with-multithreading=omp CXXFLAGS="-fiopenmp -std=c++20 -O3 -mtune=native -march=native -fma -fomit-frame-pointer -fno-exceptions -Wno-unknown-attributes -Wno-gcc-compat" LDFLAGS="-fiopenmp" --enable-mghype --enable-exahype --enable-blockstructured --enable-finiteelements --enable-loadbalancing
+./configure CXX=icpx CC=icx --with-multithreading=omp CXXFLAGS="-xHost -fiopenmp -std=c++20 -O3 -mtune=native -march=native -fma -fomit-frame-pointer -fno-exceptions -Wno-unknown-attributes -Wno-gcc-compat" LDFLAGS="-fiopenmp" --enable-mghype --enable-exahype --enable-blockstructured --enable-finiteelements --enable-loadbalancing
 ~~~~~~~~~~~~~~~~~~~~~~
 
 
@@ -90,7 +90,7 @@ we usually use the old-fashioned way:
 ~~~~~~~~~~~~~~~~~~~~~~
 module load tbb/2022.2
 
-./configure CXX=icpx CC=icx CXXFLAGS="-std=c++20 -O3 -mtune=native -march=native -fma -fomit-frame-pointer -fno-exceptions -Wno-unknown-attributes -Wno-gcc-compat" LIBS="-ltbb" LDFLAGS="-L${TBBROOT}/lib" --enable-mghype --enable-exahype --enable-blockstructured --enable-finiteelements --with-multithreading=tbb_extension --enable-loadbalancing
+./configure CXX=icpx CC=icx CXXFLAGS="-xHost -std=c++20 -O3 -mtune=native -march=native -fma -fomit-frame-pointer -fno-exceptions -Wno-unknown-attributes -Wno-gcc-compat" LIBS="-ltbb" LDFLAGS="-L${TBBROOT}/lib" --enable-mghype --enable-exahype --enable-blockstructured --enable-finiteelements --with-multithreading=tbb_extension --enable-loadbalancing
 ~~~~~~~~~~~~~~~~~~~~~~
 
 There seems to be an issue with the libraries (at least was up to TBB 2022.2 on all systems that we tried).
@@ -112,7 +112,7 @@ The other options to do this (via additional script arguments, e.g.) all failed
 on this machine.
 
 ~~~~~~~~~~~~~~~~~~~~~~
-./configure CXX=icpx CC=icx CXXFLAGS=-O3 -ffast-math -mtune=native -march=native -fma -fomit-frame-pointer -std=c++20 -fno-exceptions -Wno-unknown-attributes -Wno-gcc-compat LIBS=-ltbb LDFLAGS=-L/apps/developers/libraries/tbb/2022.0/1/default/tbb/latest/lib --enable-mghype --enable-exahype --enable-blockstructured --enable-finiteelements --with-multithreading=tbb_extension --enable-loadbalancing --with-mpi=mpiicpc
+./configure CXX=icpx CC=icx CXXFLAGS="-xHost -O3 -ffast-math -mtune=native -march=native -fma -fomit-frame-pointer -std=c++20 -fno-exceptions -Wno-unknown-attributes -Wno-gcc-compat" LIBS=-ltbb LDFLAGS=-L/apps/developers/libraries/tbb/2022.0/1/default/tbb/latest/lib --enable-mghype --enable-exahype --enable-blockstructured --enable-finiteelements --with-multithreading=tbb_extension --enable-loadbalancing --with-mpi=mpiicpc
 ~~~~~~~~~~~~~~~~~~~~~~
 
 
@@ -120,17 +120,17 @@ on this machine.
 
 - MPI production runs
 ~~~~~~~~~~~~~~~~~~~~~~
-./configure CC=icpx CXX=icpx CXXFLAGS="-Ofast -g -std=c++20 -mtune=native -march=native -fma -fomit-frame-pointer -qopenmp -Wno-unknown-attributes" LDFLAGS="-fiopenmp -g" --with-multithreading=omp --enable-exahype --enable-loadbalancing --enable-blockstructured --enable-particles --with-mpi=mpiicpc FC=gfortran
+./configure CC=icpx CXX=icpx CXXFLAGS="-xHost -Ofast -g -std=c++20 -mtune=native -march=native -fma -fomit-frame-pointer -qopenmp -Wno-unknown-attributes" LDFLAGS="-fiopenmp -g" --with-multithreading=omp --enable-exahype --enable-loadbalancing --enable-blockstructured --enable-particles --with-mpi=mpiicpc FC=gfortran
 ~~~~~~~~~~~~~~~~~~~~~~
 - Performance analysis runs with single node tracing
 ~~~~~~~~~~~~~~~~~~~~~~
 module load vtune
-./configure CC=icpx CXX=icpx CXXFLAGS="-Ofast -g -std=c++20 -mtune=native -march=native -fma -fomit-frame-pointer -qopenmp -Wno-unknown-attributes -I${VTUNE_HOME}/vtune/latest/include" LDFLAGS="-qopenmp -g -L${VTUNE_HOME}/vtune/latest/lib64" LIBS="-littnotify" --with-multithreading=omp --enable-exahype --enable-loadbalancing --enable-blockstructured --enable-particles --with-mpi=mpiicpc FC=gfortran --with-toolchain=itt
+./configure CC=icpx CXX=icpx CXXFLAGS="-xHost -Ofast -g -std=c++20 -mtune=native -march=native -fma -fomit-frame-pointer -qopenmp -Wno-unknown-attributes -I${VTUNE_HOME}/vtune/latest/include" LDFLAGS="-qopenmp -g -L${VTUNE_HOME}/vtune/latest/lib64" LIBS="-littnotify" --with-multithreading=omp --enable-exahype --enable-loadbalancing --enable-blockstructured --enable-particles --with-mpi=mpiicpc FC=gfortran --with-toolchain=itt
 ~~~~~~~~~~~~~~~~~~~~~~
 - MPI performance analysis runs
 ~~~~~~~~~~~~~~~~~~~~~~
 module load vtune
-./configure CC=icpx CXX=icpx CXXFLAGS="-I${VTUNE_HOME}/vtune/latest/include -I${VT_ROOT}/include -Ofast -g -std=c++20 -mtune=native -march=native -fma -fomit-frame-pointer -qopenmp -Wno-unknown-attributes" LDFLAGS="-qopenmp -g -L${VT_LIB_DIR} -L${VTUNE_HOME}/vtune/latest/lib64" LIBS="-lVT ${VT_ADD_LIBS} -littnotify" --with-multithreading=omp --enable-exahype --enable-loadbalancing --enable-blockstructured --enable-particles --with-mpi=mpiicpc FC=gfortran --with-toolchain=itac
+./configure CC=icpx CXX=icpx CXXFLAGS="-xHost -I${VTUNE_HOME}/vtune/latest/include -I${VT_ROOT}/include -Ofast -g -std=c++20 -mtune=native -march=native -fma -fomit-frame-pointer -qopenmp -Wno-unknown-attributes" LDFLAGS="-qopenmp -g -L${VT_LIB_DIR} -L${VTUNE_HOME}/vtune/latest/lib64" LIBS="-lVT ${VT_ADD_LIBS} -littnotify" --with-multithreading=omp --enable-exahype --enable-loadbalancing --enable-blockstructured --enable-particles --with-mpi=mpiicpc FC=gfortran --with-toolchain=itac
 ~~~~~~~~~~~~~~~~~~~~~~
 
 

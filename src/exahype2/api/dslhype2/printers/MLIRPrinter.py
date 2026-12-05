@@ -357,12 +357,22 @@ namespace {"::".join(function.namespace)} {{
         assert(isinstance(memref_ssa_value, SSAValue))
         assert(isinstance(memref_ssa_value.type, builtin.MemRefType))
 
+        dim_values = [self.symbol_map[name] for name in self.affine_dimension_map.keys()]
+        symbol_values = [self.symbol_map[name] for name in self.affine_symbol_map.keys()]
         self.affine_symbol_map = {}
+
+        # Unary max operations result in a 1 dimensional output structure, which must be
+        # handled separately 
+        if len(assignment.lhs.indices) == 1:
+            index_map = self.generate_affine_expression(assignment.lhs.indices[0])
+            map = AffineMap(num_dims=len(self.affine_dimension_map), num_symbols=len(self.affine_symbol_map), results=(index_map,))
+            store_op = affine.StoreOp(rhs_ssa_value, memref_ssa_value, indices=dim_values + symbol_values, map=builtin.AffineMapAttr(map))
+            self.builders[-1].insert(store_op)
+            return
+
         outer_index_map = self.generate_affine_expression(assignment.lhs.indices[0])
         inner_index_map = self.generate_affine_expression(assignment.lhs.indices[1])
 
-        dim_values = [self.symbol_map[name] for name in self.affine_dimension_map.keys()]
-        symbol_values = [self.symbol_map[name] for name in self.affine_symbol_map.keys()]
         if assignment.lhs.flatten:
             map = AffineMap(num_dims=len(self.affine_dimension_map), num_symbols=len(self.affine_symbol_map), results=(outer_index_map, inner_index_map))
             store_op = affine.StoreOp(rhs_ssa_value, memref_ssa_value, indices=dim_values + symbol_values, map=builtin.AffineMapAttr(map))
