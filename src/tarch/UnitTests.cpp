@@ -11,6 +11,7 @@
 #include "tarch/la/tests/MatrixVectorTest.h"
 #include "tarch/la/tests/ScalarTest.h"
 #include "tarch/la/tests/VectorTest.h"
+#include "tarch/memory/tests/MemoryManagerTest.h"
 #include "tarch/mpi/tests/StringTest.h"
 #include "tarch/multicore/tests/TaskTest.h"
 
@@ -24,6 +25,7 @@ tarch::tests::TestCase* tarch::getUnitTests() {
   result->addTestCase( new tarch::la::tests::MatrixVectorTest() );
   result->addTestCase( new tarch::la::tests::ScalarTest() );
   result->addTestCase( new tarch::la::tests::VectorTest() );
+  result->addTestCase( new tarch::memory::tests::MemoryManagerTest() );
   result->addTestCase( new tarch::mpi::tests::StringTest() );
   result->addTestCase( new tarch::multicore::tests::TaskTest() );
   result->addTestCase( new tarch::la::tests::DynamicMatrixTest() );
