@@ -86,12 +86,12 @@ class Parser:
           Size of the patch and number of volumes per patch axis.
 
         """
-        return AST.FunctionCallExpression(AST.Name("::exahype2::fv::getVolumeSize"), AST.TVector(AST.TFloat(), self.dimensions), arguments, AST.TFunction(f"std::function<tarch::la::Vector<Dimensions,double>(const tarch::la::Vector<{self.dimensions},double>&, int)",
-            OrderedDict({
-                AST.Name("h"): AST.TVector(AST.TFloat(), self.dimensions),
-                AST.Name("numberOfGridCellsPerPatchPerAxis"): AST.TInteger()
-            })
-        ))
+        return AST.FunctionCallExpression(
+            AST.Name("::exahype2::fv::getVolumeSize"), 
+            AST.TVector(AST.TFloat(), self.dimensions), 
+            arguments, 
+            self.utility_function_map[AST.Name("getVolumeSize")]
+        )
 
     def _create_centre_of_face_within_patch(self, arguments: list[AST.Expression], offsets: list | None = None) -> AST.FunctionCallExpression:
         """!
@@ -108,15 +108,12 @@ class Parser:
 
         """
         arguments = arguments + [AST.IndexVector(self.dimensions, offsets)]
-        return AST.FunctionCallExpression(AST.Name("::exahype2::fv::getCentreOfFaceWithinPatch"), AST.TVector(AST.TFloat(), self.dimensions), arguments, AST.TFunction(f"std::function<tarch::la::Vector<Dimensions,double>(const tarch::la::Vector<{self.dimensions},double>&, const tarch::la::Vector<{self.dimensions},double>&, int, int, const tarch::la::Vector<{self.dimensions},int>&)",
-            OrderedDict({
-                AST.Name("x"): AST.TVector(AST.TFloat(), self.dimensions),
-                AST.Name("h"): AST.TVector(AST.TFloat(), self.dimensions),
-                AST.Name("numberOfGridCellsPerPatchPerAxis"): AST.TInteger(),
-                AST.Name("normal"): AST.TInteger(),
-                AST.Name("index"): AST.TVector(AST.TInteger(), self.dimensions)
-            })
-        ))
+        return AST.FunctionCallExpression(
+            AST.Name("::exahype2::fv::getCentreOfFaceWithinPatch"), 
+            AST.TVector(AST.TFloat(), self.dimensions), 
+            arguments, 
+            self.utility_function_map[AST.Name("getCentreOfFaceWithinPatch")]
+        )
 
     def _create_volume_centre(self, arguments: list[AST.Expression], offsets: list | None = None) -> AST.FunctionCallExpression:
         """!
@@ -133,14 +130,12 @@ class Parser:
 
         """
         arguments = arguments + [AST.IndexVector(self.dimensions, offsets)]
-        return AST.FunctionCallExpression(AST.Name("::exahype2::fv::getVolumeCentre"), AST.TVector(AST.TFloat(), self.dimensions), arguments, AST.TFunction(f"std::function<tarch::la::Vector<Dimensions,double>(const tarch::la::Vector<{self.dimensions},double>&, const tarch::la::Vector<{self.dimensions},double>&, int, const tarch::la::Vector<{self.dimensions},int>&)", 
-            OrderedDict({
-                AST.Name("x"): AST.TVector(AST.TFloat(), self.dimensions),
-                AST.Name("h"): AST.TVector(AST.TFloat(), self.dimensions),
-                AST.Name("numberOfGridCellsPerPatchPerAxis"): AST.TInteger(),
-                AST.Name("index"): AST.TVector(AST.TInteger(), self.dimensions)
-            })
-        ))
+        return AST.FunctionCallExpression(
+            AST.Name("::exahype2::fv::getVolumeCentre"), 
+            AST.TVector(AST.TFloat(), self.dimensions), 
+            arguments, 
+            self.utility_function_map[AST.Name("getVolumeCentre")]
+        )
 
     def _parse_evaluation(self, call: ast.Call) -> AST.FunctionCallStatement:
         external_function = self._parse_expression(call.args[0])
@@ -404,7 +399,39 @@ class Parser:
             function_name = AST.Name(function_id)
 
         parsed_function = AST.Function(function_name, function_namespace, stateless)
-        parsed_function.function_map = self.function_map
+        parsed_function.function_map.update(self.function_map)
+        self.utility_function_map = {
+            AST.Name("getVolumeCentre"): 
+            AST.TFunction(f"std::function<tarch::la::Vector<Dimensions,double>(const tarch::la::Vector<{self.dimensions},double>&, const tarch::la::Vector<{self.dimensions},double>&, int, const tarch::la::Vector<{self.dimensions},int>&)", 
+                OrderedDict({
+                    AST.Name("x"): AST.TVector(AST.TFloat(), self.dimensions),
+                    AST.Name("h"): AST.TVector(AST.TFloat(), self.dimensions),
+                    AST.Name("numberOfGridCellsPerPatchPerAxis"): AST.TInteger(),
+                    AST.Name("index"): AST.TVector(AST.TIndex(), self.dimensions)
+                }),
+                return_type=AST.TVector(AST.TFloat(), self.dimensions)
+            ),
+            AST.Name("getCentreOfFaceWithinPatch"): 
+            AST.TFunction(f"std::function<tarch::la::Vector<Dimensions,double>(const tarch::la::Vector<{self.dimensions},double>&, const tarch::la::Vector<{self.dimensions},double>&, int, int, const tarch::la::Vector<{self.dimensions},int>&)", 
+                OrderedDict({
+                    AST.Name("x"): AST.TVector(AST.TFloat(), self.dimensions),
+                    AST.Name("h"): AST.TVector(AST.TFloat(), self.dimensions),
+                    AST.Name("numberOfGridCellsPerPatchPerAxis"): AST.TInteger(),
+                    AST.Name("normal"): AST.TInteger(),
+                    AST.Name("index"): AST.TVector(AST.TIndex(), self.dimensions)
+                }),
+                return_type=AST.TVector(AST.TFloat(), self.dimensions)
+            ),
+            AST.Name("getVolumeSize"): 
+            AST.TFunction(f"std::function<tarch::la::Vector<Dimensions,double>(const tarch::la::Vector<{self.dimensions},double>&, int)", 
+                OrderedDict({
+                    AST.Name("h"): AST.TVector(AST.TFloat(), self.dimensions),
+                    AST.Name("numberOfGridCellsPerPatchPerAxis"): AST.TInteger(),
+                }),
+                return_type=AST.TVector(AST.TFloat(), self.dimensions)
+            ),
+        }
+        parsed_function.utility_functions.update(self.utility_function_map)
         parsed_function.add_arguments(function_arguments)
 
         for statement in function.body:
