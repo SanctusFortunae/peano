@@ -26,7 +26,7 @@ whereas the kernels call this quantity `Kex`.
   condition reads `K - 2 c Theta`.
 - `CCZ4ds` and `CCZ4xi` are no parameters anymore. The formulas use one.
 - `CCZ4b` (the former `CCZ4bs`) and `CCZ4s` (the former `CCZ4sk`) are `int`, like
-  `CCZ4LapseType`. The Python solvers reject any value but the integers 0 and 1
+  `CCZ4LapseType` (an enumeration since ADR 0010). The Python solvers reject any value but the integers 0 and 1
   (`exagrype.api.CCZ4SolverBase.Switches`).
 - The unknown `traceK` is called `Kex`.
 - There is no switch between the first-order and the second-order formulation. They

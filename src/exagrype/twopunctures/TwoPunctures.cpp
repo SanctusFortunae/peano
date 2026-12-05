@@ -177,9 +177,9 @@ TOVSolver/interface.ccl
       }
     fclose(debug_file);
   }
-  free(s_z);
-  free(s_y);
-  free(s_x);
+  delete[] s_z;
+  delete[] s_y;
+  delete[] s_x;
   free_derivs (&U, nvar);
   /*exit(0);*/
 }

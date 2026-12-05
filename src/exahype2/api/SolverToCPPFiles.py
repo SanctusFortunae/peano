@@ -26,7 +26,9 @@ class SolverToCPPFiles(Solver.SolverGenerator):
 #include "peano4/utils/Globals.h"
 
 #include "Constants.h"
-    
+{% for header in ABSTRACT_SOLVER_HEADER_INCLUDES -%}
+#include "{{ header }}"
+{% endfor %}
 
 {% for item in NAMESPACE -%}
   namespace {{ item }} {
@@ -190,6 +192,7 @@ class {{NAMESPACE | join("::")}}::{{CLASSNAME}}: public {{NAMESPACE | join("::")
             "PATCH_SIZE": self._solver.numerical_scheme.patch_size,
             "HALO_SIZE": self._solver.numerical_scheme.halo_size,
             "USER_SOLVER_INCLUDES": self._solver.user_solver_includes,
+            "ABSTRACT_SOLVER_HEADER_INCLUDES": self._solver._abstract_solver_header_includes,
             "VARIABLES": self._variables_declaration(),
             "PDE_TERM_DECLARATIONS": "\n".join(
                 term.generator_for(self._solver).generate_declaration() for term in self._solver.pde_terms

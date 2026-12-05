@@ -32,26 +32,28 @@ exahype2::CellData<inType, outType>::CellData(
   numberOfCells(numberOfCells_),
   memoryLocation(memoryLocation_),
   targetDevice(targetDevice_) {
-  QIn           = tarch::allocateMemory<inType*>(numberOfCells_, memoryLocation_, targetDevice_);
-  cellCentre    = tarch::allocateMemory<tarch::la::Vector<Dimensions, double>>(numberOfCells_, memoryLocation_, targetDevice_);
-  cellSize      = tarch::allocateMemory<tarch::la::Vector<Dimensions, double>>(numberOfCells_, memoryLocation_, targetDevice_);
-  t             = tarch::allocateMemory<double>(numberOfCells_, memoryLocation_, targetDevice_);
-  dt            = tarch::allocateMemory<double>(numberOfCells_, memoryLocation_, targetDevice_);
-  id            = tarch::allocateMemory<int>(numberOfCells_, memoryLocation_, targetDevice_);
-  QOut          = tarch::allocateMemory<outType*>(numberOfCells_, memoryLocation_, targetDevice_);
-  maxEigenvalue = tarch::allocateMemory<double>(numberOfCells_, memoryLocation_, targetDevice_);
+  const tarch::memory::AllocationMode mode = allocationMode();
+  QIn           = tarch::allocateMemory<inType*>(numberOfCells_, memoryLocation_, targetDevice_, mode);
+  cellCentre    = tarch::allocateMemory<tarch::la::Vector<Dimensions, double>>(numberOfCells_, memoryLocation_, targetDevice_, mode);
+  cellSize      = tarch::allocateMemory<tarch::la::Vector<Dimensions, double>>(numberOfCells_, memoryLocation_, targetDevice_, mode);
+  t             = tarch::allocateMemory<double>(numberOfCells_, memoryLocation_, targetDevice_, mode);
+  dt            = tarch::allocateMemory<double>(numberOfCells_, memoryLocation_, targetDevice_, mode);
+  id            = tarch::allocateMemory<int>(numberOfCells_, memoryLocation_, targetDevice_, mode);
+  QOut          = tarch::allocateMemory<outType*>(numberOfCells_, memoryLocation_, targetDevice_, mode);
+  maxEigenvalue = tarch::allocateMemory<double>(numberOfCells_, memoryLocation_, targetDevice_, mode);
 }
 
 template<typename inType, typename outType>
 exahype2::CellData<inType, outType>::~CellData() {
-  tarch::freeMemory(QIn, memoryLocation, targetDevice);
-  tarch::freeMemory(cellCentre, memoryLocation, targetDevice);
-  tarch::freeMemory(cellSize, memoryLocation, targetDevice);
-  tarch::freeMemory(t, memoryLocation, targetDevice);
-  tarch::freeMemory(dt, memoryLocation, targetDevice);
-  tarch::freeMemory(QOut, memoryLocation, targetDevice);
-  tarch::freeMemory(id, memoryLocation, targetDevice);
-  tarch::freeMemory(maxEigenvalue, memoryLocation, targetDevice);
+  const tarch::memory::AllocationMode mode = allocationMode();
+  tarch::freeMemory(QIn, memoryLocation, targetDevice, mode);
+  tarch::freeMemory(cellCentre, memoryLocation, targetDevice, mode);
+  tarch::freeMemory(cellSize, memoryLocation, targetDevice, mode);
+  tarch::freeMemory(t, memoryLocation, targetDevice, mode);
+  tarch::freeMemory(dt, memoryLocation, targetDevice, mode);
+  tarch::freeMemory(QOut, memoryLocation, targetDevice, mode);
+  tarch::freeMemory(id, memoryLocation, targetDevice, mode);
+  tarch::freeMemory(maxEigenvalue, memoryLocation, targetDevice, mode);
 }
 
 template<typename inType, typename outType>

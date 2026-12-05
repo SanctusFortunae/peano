@@ -147,6 +147,8 @@ More info can be found in the FAQs below.
    The implementation file is included by the header, as templates have to be all in header, and their extension is .cpph.
  - Long, self-explaining names (no acronyms)
  - One subdirectory per namespace
+ - Peano's data management allocates arrays from the memory pool, compute kernels
+   decide themselves, see @ref page_conventions_memory_allocation "below".
  
  The @ref page_documentation_home "documentation guidlines are hosted on a separate page". 
 
@@ -171,6 +173,60 @@ FAQs
 
 
 
+
+@anchor page_conventions_memory_allocation
+
+## Memory allocation
+
+The rules below cover the native C++ code of Peano and its extensions such as
+ExaHyPE, including the C++ which the Python API generates for the data management.
+They distinguish two kinds of code.
+
+__Data management__ creates, copies, moves and destroys the data of grid entities:
+the generated data classes, containers which the generated observers instantiate
+(such as exahype2::CellData), the stacks and the data exchange. Arrays of plain data
+which it allocates at runtime come from Peano's memory pool
+tarch::memory::MemoryManager. Pick the pool through the flag of
+tarch::allocateMemory(), and release the data with the same flag:
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+double* data = tarch::allocateMemory<double>(
+  count, tarch::MemoryLocation::Heap,
+  tarch::accelerator::Device::HostDevice,
+  tarch::memory::AllocationMode::Recycle
+);
+...
+tarch::freeMemory(
+  data, tarch::MemoryLocation::Heap,
+  tarch::accelerator::Device::HostDevice,
+  tarch::memory::AllocationMode::Recycle
+);
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+__Compute kernels__ (patch and DG kernels, Riemann solvers, reconstruction,
+interpolation and restriction, linear algebra, and what the DSLs generate for them)
+decide themselves how they handle their memory. Without a flag,
+tarch::allocateMemory() allocates through the system. The host kernels which
+Peano's DSLs generate have decided to use the pool for their temporaries.
+
+ - A pointer is released with the mode of its allocation. Releasing pooled data
+   through `delete[]`, `std::free()` or tarch::freeMemory() without the flag corrupts
+   the pool. A smart pointer needs a deleter which passes the flag. The class which
+   allocates pooled data also releases it.
+ - tarch::allocateMemory() returns raw memory. It calls no constructors, and
+   tarch::freeMemory() calls no destructors. Element types which need either
+   keep `new`.
+ - Single objects, standard containers, one-off setup code and memory of third-party
+   libraries are not covered.
+ - The pool serves tarch::MemoryLocation::Heap only. Device memory comes from
+   tarch::accelerator::GPUMemoryManager.
+ - The pool keeps blocks by their exact size. Check
+   tarch::memory::MemoryManager::getAllocatedMemory() if the size of your
+   arrays changes from call to call.
+
+We follow these rules in new code and in code which we change for another reason.
+The reasons are recorded in the architecture decision records in
+`src/tarch/memory/adrs`.
 
 
 Python

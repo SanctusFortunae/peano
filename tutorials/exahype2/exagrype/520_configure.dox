@@ -81,7 +81,7 @@ On a cluster with the Intel toolchain and MPI, the call becomes
 
 ~~~~~~~~~~~~~~~~~~~~~~~
 ./configure CC=icx CXX=icpx --with-mpi=mpiicpx --with-multithreading=omp \
-            CXXFLAGS="-Ofast -std=c++20 -qopenmp -march=native -mtune=native -fma -fomit-frame-pointer -Wno-attributes=clang:: -w" \
+            CXXFLAGS="-xHost -Ofast -std=c++20 -qopenmp -march=native -mtune=native -fma -fomit-frame-pointer -Wno-attributes=clang:: -w" \
             LDFLAGS="-qopenmp" \
             --enable-exahype --enable-blockstructured --enable-loadbalancing --enable-particles \
             --enable-exagrype --with-gsl

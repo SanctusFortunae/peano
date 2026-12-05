@@ -149,6 +149,19 @@ namespace exahype2 {
       int                   targetDevice   = tarch::accelerator::Device::HostDevice
     );
 
+  private:
+    /**
+     * The arrays of this class on the host's heap come from Peano's memory
+     * pool: observers create such objects over and over again. The pool does
+     * not serve other memory locations.
+     */
+    tarch::memory::AllocationMode allocationMode() const {
+      return memoryLocation == tarch::MemoryLocation::Heap
+               ? tarch::memory::AllocationMode::Recycle
+               : tarch::memory::AllocationMode::Native;
+    }
+
+  public:
     CellData(const CellData<inType,outType>& copy) = delete;
 
     ~CellData();

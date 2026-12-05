@@ -254,9 +254,9 @@ TwoPunctures::F_of_v (int nvar, int n1, int n2, int n3, derivs v, double *F,
         }
     // @TODO: Set_Rho_ADM is an external call to another Cactuss thorn or so.
     /* Set_Rho_ADM(cctkGH, n1*n2*n3, sources, s_x, s_y, s_z); */ // COMMENTED AS WE DO NOT HAVE CCTK HERE
-    free(s_z);
-    free(s_y);
-    free(s_x);
+    delete[] s_z;
+    delete[] s_y;
+    delete[] s_x;
   }
   else
     for (i = 0; i < n1; i++)
@@ -362,7 +362,7 @@ TwoPunctures::F_of_v (int nvar, int n1, int n2, int n3, derivs v, double *F,
   {
     fclose(debugfile);
   }
-  free(sources);
+  delete[] sources;
   free_dvector (values, 0, nvar - 1);
   free_derivs (&U, nvar);
 }

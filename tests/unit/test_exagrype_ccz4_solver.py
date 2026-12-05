@@ -1,6 +1,7 @@
 import os
 import re
 
+import jinja2
 import pytest
 
 import peano4.api
@@ -11,7 +12,11 @@ import exagrype.api
 
 with open(
     os.path.join(
-        os.path.dirname(__file__), "..", "..", "src", "exagrype", "ccz4", "Kernels.h"
+        os.path.dirname(__file__),
+        "..",
+        "..",
+        "src",
+        *exagrype.api.FOCCZ4Solver.KERNELS_HEADER.split("/"),
     )
 ) as kernels_header:
     KERNELS_HEADER = kernels_header.read()
@@ -29,41 +34,42 @@ def test_solver_has_58_named_unknowns():
     assert solver.variable_names_per_entry()[55:] == ["P[0]", "P[1]", "P[2]"]
 
 
+KERNEL_TERMS = [
+    exahype2.api.VolumetricSource,
+    exahype2.api.MaxEigenvalue,
+    exahype2.api.NonconservativeProduct,
+]
+
+
 def _call(solver, term):
     """!
-    C++ which calls the kernel of term. The solver registers its
-    non-conservative product only when it is realised, so the call of
-    the kernel is taken from the hook which writes it.
+    C++ which calls the kernel of term. The solver registers its kernel
+    terms only when it is realised (test_realisation_registers_the_kernel_terms),
+    so the call of the kernel is taken from the hook which writes it.
     """
-    if term == exahype2.api.NonconservativeProduct.NAME:
-        return solver._ncp_implementation()
-    return solver.get_pde_term(term, stateless=True).implementation
+    hooks = {
+        exahype2.api.VolumetricSource.NAME: solver._source_implementation,
+        exahype2.api.MaxEigenvalue.NAME: solver._max_eigenvalue_implementation,
+        exahype2.api.NonconservativeProduct.NAME: solver._ncp_implementation,
+    }
+    return hooks[term]()
 
 
-def test_solver_registers_ccz4_pde_terms():
+def test_solver_has_no_kernel_terms_before_it_is_realised():
     """!
-    The non-conservative product is missing until the solver is realised
-    (test_realisation_registers_the_ncp_which_fits_the_numerical_scheme)
+    The solver registers the source, the maximum eigenvalue and the
+    non-conservative product when it is realised
+    (test_realisation_registers_the_kernel_terms). Its hooks call the
+    first-order kernels.
     """
     solver = exagrype.api.FOCCZ4Solver("CCZ4")
-    names = {term.name for term in solver.pde_terms}
-    assert names == {
-        exahype2.api.VolumetricSource.NAME,
-        exahype2.api.MaxEigenvalue.NAME,
-    }
-    assert "::exagrype::ccz4::ncpFirstOrder(" in _call(
-        solver, exahype2.api.NonconservativeProduct.NAME
-    )
-    assert (
-        "::exagrype::ccz4::sourceFirstOrder("
-        in solver.get_pde_term("volumetricSource", stateless=True).implementation
-    )
-    assert (
-        "::exagrype::ccz4::maxEigenvalue("
-        in solver.get_pde_term("maxEigenvalue", stateless=True).implementation
-    )
-    # All terms are generated, so no user class is required
-    assert not solver.requires_user_class
+    assert solver.pde_terms == []
+    for term, kernel in [
+        (exahype2.api.VolumetricSource.NAME, "sourceFirstOrder"),
+        (exahype2.api.MaxEigenvalue.NAME, "maxEigenvalue"),
+        (exahype2.api.NonconservativeProduct.NAME, "ncpFirstOrder"),
+    ]:
+        assert f"::exagrype::ccz4::{kernel}(" in _call(solver, term)
 
 
 def test_solver_has_no_initial_condition_of_its_own():
@@ -83,11 +89,12 @@ def test_initial_condition_is_added_from_outside():
 
 
 def test_parameters_override_defaults():
+    one_plus_log = exagrype.api.FOCCZ4Solver.LapseType.OnePlusLog
     solver = exagrype.api.FOCCZ4Solver(
-        "CCZ4", parameters={"CCZ4k1": 0.0, "CCZ4LapseType": 1}
+        "CCZ4", parameters={"CCZ4k1": 0.0, "CCZ4LapseType": one_plus_log}
     )
     assert solver.parameters["CCZ4k1"] == 0.0
-    assert solver.parameters["CCZ4LapseType"] == 1
+    assert solver.parameters["CCZ4LapseType"] is one_plus_log
     assert (
         solver.parameters["CCZ4GLMd"]
         == exagrype.api.FOCCZ4Solver.DefaultParameters["CCZ4GLMd"]
@@ -110,22 +117,94 @@ def test_switches_are_integers():
     defaults = exagrype.api.FOCCZ4Solver.DefaultParameters
     assert defaults["CCZ4b"] == 1
     assert defaults["CCZ4s"] == 0
+    # kappa1 is taken as it is unless the user asks for alpha kappa1, so no
+    # existing run changes
+    # (src/exagrype/ccz4/adrs/0012-a-switch-selects-alpha-kappa1-instead-of-kappa1.md)
+    assert defaults["CCZ4k1Rescaled"] == 1
     for key in exagrype.api.FOCCZ4Solver.Switches:
         assert isinstance(defaults[key], int)
 
-    solver = exagrype.api.FOCCZ4Solver("CCZ4", parameters={"CCZ4b": 1, "CCZ4s": 1})
+    solver = exagrype.api.FOCCZ4Solver(
+        "CCZ4", parameters={"CCZ4b": 1, "CCZ4s": 1, "CCZ4k1Rescaled": 1}
+    )
     attributes = "\n".join(solver._abstract_solver_attributes)
     assert "static constexpr int CCZ4b = 1;" in attributes
     assert "static constexpr int CCZ4s = 1;" in attributes
+    assert "static constexpr int CCZ4k1Rescaled = 1;" in attributes
     assert "static constexpr double CCZ4f = 0.75;" in attributes
 
 
+def test_lapse_type_is_the_enumeration_of_the_kernels():
+    """!
+
+    The slicing is a member of LapseType, which the solver emits as a constant
+    of the C++ enumeration. The Python members carry the names of the C++
+    members, i.e. every Python member has to exist in Kernels.h.
+
+    """
+    lapse_type = exagrype.api.FOCCZ4Solver.LapseType
+    assert (
+        exagrype.api.FOCCZ4Solver.DefaultParameters["CCZ4LapseType"]
+        is lapse_type.Harmonic
+    )
+    assert "CCZ4LapseType" not in exagrype.api.FOCCZ4Solver.Switches
+
+    enumeration = re.search(
+        r"enum class LapseType \{(.*?)\};", KERNELS_HEADER, re.DOTALL
+    )
+    cpp_members = re.findall(r"\w+", enumeration.group(1))
+    assert cpp_members == [member.name for member in lapse_type]
+
+    for member in lapse_type:
+        solver = exagrype.api.FOSOCCZ4Solver("SO", parameters={"CCZ4LapseType": member})
+        attributes = "\n".join(solver._abstract_solver_attributes)
+        assert (
+            f"static constexpr {lapse_type.cpp_type()} CCZ4LapseType = "
+            f"{member.cpp_name()};" in attributes
+        )
+        assert solver._abstract_solver_header_includes == [solver.KERNELS_HEADER]
+
+
+def test_abstract_solver_header_includes_the_kernels():
+    """!
+
+    The constant CCZ4LapseType is of a type of Kernels.h, i.e. the generated
+    header has to include it, not only the implementation file.
+
+    """
+    solver = exagrype.api.FOCCZ4Solver("CCZ4")
+    solver.add_abstract_solver_header_include(solver.KERNELS_HEADER)
+    assert solver._abstract_solver_header_includes == [solver.KERNELS_HEADER]
+
+    header = (
+        jinja2.Environment(undefined=jinja2.DebugUndefined)
+        .from_string(exahype2.api.SolverToCPPFiles.TEMPLATE_ABSTRACT_HEADER_FILE)
+        .render(
+            ABSTRACT_SOLVER_HEADER_INCLUDES=solver._abstract_solver_header_includes,
+            ADDITIONAL_ATTRIBUTES="\n".join(solver._abstract_solver_attributes),
+        )
+    )
+    include = f'#include "{solver.KERNELS_HEADER}"'
+    assert header.count(include) == 1
+    assert header.index(include) < header.index("CCZ4LapseType")
+
+
+@pytest.mark.parametrize("value", [0, 1, 2, -1, 1.0, True, "OnePlusLog"])
+def test_lapse_type_rejects_anything_but_its_members(value):
+    """! In particular integers, which the parameter took before"""
+    with pytest.raises(TypeError):
+        exagrype.api.FOCCZ4Solver("CCZ4", parameters={"CCZ4LapseType": value})
+    with pytest.raises(TypeError):
+        exagrype.api.FOSOCCZ4Solver("SO", parameters={"CCZ4LapseType": value})
+
+
+@pytest.mark.parametrize("key", exagrype.api.FOCCZ4Solver.Switches)
 @pytest.mark.parametrize("value", [1.0, 2, -1, True, "1"])
-def test_switches_reject_anything_but_zero_and_one(value):
+def test_switches_reject_anything_but_zero_and_one(key, value):
     with pytest.raises(TypeError):
-        exagrype.api.FOCCZ4Solver("CCZ4", parameters={"CCZ4s": value})
+        exagrype.api.FOCCZ4Solver("CCZ4", parameters={key: value})
     with pytest.raises(TypeError):
-        exagrype.api.FOSOCCZ4Solver("SO", parameters={"CCZ4b": value})
+        exagrype.api.FOSOCCZ4Solver("SO", parameters={key: value})
 
 
 @pytest.mark.parametrize(
@@ -371,6 +450,35 @@ def _non_conservative_products(solver):
     ]
 
 
+def _kernel_terms(solver):
+    names = {term_class.NAME for term_class in KERNEL_TERMS}
+    return [term for term in solver.pde_terms if term.name in names]
+
+
+def test_realisation_registers_the_kernel_terms(tmp_path):
+    """!
+
+    Each kernel term once and stateless, with the call which its hook
+    writes. Before, the solver holds the initial condition only
+    (src/exagrype/ccz4/adrs/0011-the-solver-registers-its-kernel-terms-when-it-is-realised.md).
+
+    """
+    solver = _solver_with(_central_differences)
+    assert not _kernel_terms(solver)
+    _realise(solver, tmp_path)
+
+    terms = _kernel_terms(solver)
+    assert sorted(term.name for term in terms) == sorted(
+        term_class.NAME for term_class in KERNEL_TERMS
+    )
+    for term in terms:
+        assert term.stateless
+        # The non-conservative product appends the advection terms
+        assert term.implementation.startswith(_call(solver, term.name))
+    # All terms are generated, so no user class is required
+    assert not solver.requires_user_class
+
+
 @pytest.mark.parametrize(
     "scheme_factory, advection",
     [(_central_differences, True), (_lopsided, False)],
@@ -402,20 +510,24 @@ def test_realising_twice_replaces_the_ncp_of_the_first_realisation(tmp_path):
     _realise(solver, tmp_path / "second")
     (term,) = _non_conservative_products(solver)
     assert term.implementation.count("::exahype2::fd::addCentralAdvection(") == 1
+    assert sorted(term.name for term in _kernel_terms(solver)) == sorted(
+        term_class.NAME for term_class in KERNEL_TERMS
+    )
 
 
+@pytest.mark.parametrize("term_class", KERNEL_TERMS)
 @pytest.mark.parametrize("stateless", [True, False])
-def test_realisation_rejects_an_ncp_added_by_somebody_else(stateless, tmp_path):
+def test_realisation_rejects_kernel_terms_added_by_somebody_else(
+    term_class, stateless, tmp_path
+):
     """!
 
-    The solver would replace it silently, and it might add advection terms
-    the scheme adds as well, or miss them
-    (src/exagrype/ccz4/adrs/0003-the-solver-picks-who-adds-the-advection.md)
+    The solver would replace them silently. A non-conservative product
+    might in addition add advection terms the scheme adds as well, or miss
+    them (src/exagrype/ccz4/adrs/0003-the-solver-picks-who-adds-the-advection.md)
 
     """
     solver = _solver_with(_central_differences)
-    solver.add_pde_term(
-        exahype2.api.NonconservativeProduct(implementation="", stateless=stateless)
-    )
+    solver.add_pde_term(term_class(implementation="", stateless=stateless))
     with pytest.raises(ValueError, match="add_pde_term"):
         _realise(solver, tmp_path)

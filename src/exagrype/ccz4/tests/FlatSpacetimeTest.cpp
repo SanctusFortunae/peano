@@ -14,7 +14,8 @@
 namespace {
   constexpr int Unknowns = 58;
 
-  constexpr int    CCZ4LapseType = 1;
+  constexpr exagrype::ccz4::LapseType CCZ4LapseType
+    = exagrype::ccz4::LapseType::OnePlusLog;
   constexpr double CCZ4c         = 1.0;
   constexpr double CCZ4e         = 1.0;
   constexpr double CCZ4f         = 0.75;
@@ -24,6 +25,7 @@ namespace {
   constexpr double CCZ4itau      = 1.0;
   constexpr double CCZ4eta       = 1.0;
   constexpr double CCZ4k1        = 0.1;
+  constexpr int    CCZ4k1Rescaled = 0;
   constexpr double CCZ4k2        = 0.0;
   constexpr double CCZ4k3        = 0.5;
   constexpr double CCZ4GLMc      = 1.2;
@@ -71,7 +73,7 @@ void exagrype::ccz4::tests::FlatSpacetimeTest::testSourceVanishes() {
   double S[Unknowns];
   initFlatSpacetime(Q);
 
-  exagrype::ccz4::sourceFirstOrder(S, S + 25, Q, Q + 25, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k2, CCZ4k3);
+  exagrype::ccz4::sourceFirstOrder(S, S + 25, Q, Q + 25, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k1Rescaled, CCZ4k2, CCZ4k3);
   for (int i = 0; i < Unknowns; i++) {
     validateNumericalEqualsWithParams1(S[i], 0.0, i);
   }
@@ -100,8 +102,8 @@ void exagrype::ccz4::tests::FlatSpacetimeTest::testSecondaryEntriesInSeparateMem
   }
 
   double S[Unknowns], primaryS[25], secondaryS[33];
-  exagrype::ccz4::sourceFirstOrder(S, S + 25, Q, Q + 25, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k2, CCZ4k3);
-  exagrype::ccz4::sourceFirstOrder(primaryS, secondaryS, primaryQ, secondaryQ, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k2, CCZ4k3);
+  exagrype::ccz4::sourceFirstOrder(S, S + 25, Q, Q + 25, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k1Rescaled, CCZ4k2, CCZ4k3);
+  exagrype::ccz4::sourceFirstOrder(primaryS, secondaryS, primaryQ, secondaryQ, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k1Rescaled, CCZ4k2, CCZ4k3);
   for (int i = 0; i < 25; i++) validateEqualsWithParams1(primaryS[i], S[i], i);
   for (int i = 0; i < 33; i++) validateEqualsWithParams1(secondaryS[i], S[25 + i], i);
 

@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 import peano4.api
@@ -92,10 +94,15 @@ def test_so_solver_has_no_formulation_switch_parameter():
 def _ncp_call(solver):
     """!
     C++ which calls the kernel of the non-conservative product. The solver
-    registers its non-conservative product only when it is realised, so it
-    is taken from the hook which writes it.
+    registers its kernel terms only when it is realised, so the calls are
+    taken from the hooks which write them.
     """
     return solver._ncp_implementation()
+
+
+def _source_call(solver):
+    """! C++ which calls the kernel of the source, taken from its hook as in _ncp_call()"""
+    return solver._source_implementation()
 
 
 def test_so_solver_calls_the_second_order_kernels():
@@ -104,41 +111,61 @@ def test_so_solver_calls_the_second_order_kernels():
     assert "::exagrype::ccz4::ncpFirstOrder(" in _ncp_call(first_order)
     assert "::exagrype::ccz4::ncpSecondOrder(" in _ncp_call(second_order)
     for solver, order in [(first_order, "FirstOrder"), (second_order, "SecondOrder")]:
-        assert (
-            f"::exagrype::ccz4::source{order}("
-            in solver.get_pde_term("volumetricSource", stateless=True).implementation
-        )
+        assert f"::exagrype::ccz4::source{order}(" in _source_call(solver)
     for solver in (first_order, second_order):
         assert (
             "::exagrype::ccz4::maxEigenvalue("
-            in solver.get_pde_term("maxEigenvalue", stateless=True).implementation
+            in solver._max_eigenvalue_implementation()
         )
     # The kernels get the primary entries and, as a second pointer, the
     # derivatives, i.e. the auxiliary variables, without any copy
+    derivatives = second_order.derivatives.argument_name
+    delta_derivatives = second_order.derivatives.delta_argument_name
     ncp = _ncp_call(second_order)
-    assert "Q, derivatives," in ncp
-    assert "deltaQ, deltaDerivatives," in ncp
-    source = second_order.get_pde_term(
-        "volumetricSource", stateless=True
-    ).implementation
-    assert "Q, derivatives," in source
+    assert f"Q, {derivatives}," in ncp
+    assert f"deltaQ, {delta_derivatives}," in ncp
+    source = _source_call(second_order)
+    assert f"Q, {derivatives}," in source
     # The first-order solver passes the secondary entries behind the primary ones
-    assert (
-        "Q, Q + 25,"
-        in first_order.get_pde_term("volumetricSource", stateless=True).implementation
-    )
+    assert "Q, Q + 25," in _source_call(first_order)
     assert "deltaQ, deltaQ + 25," in _ncp_call(first_order)
     # The second-order solver has no storage for the secondary result
-    assert "S,\n    Q, derivatives," in source
+    assert f"S,\n    Q, {derivatives}," in source
     assert "[58]" not in ncp + source
+
+
+def test_so_kernel_calls_use_the_argument_names_of_the_derivatives():
+    """!
+
+    The generated source and non-conservative product receive the
+    derivatives under the names which the set gives to their arguments.
+    The calls of the kernels have to use the same names.
+
+    """
+    solver = exagrype.api.FOSOCCZ4Solver("SO")
+    derivatives = solver.derivatives
+    source = exahype2.api.VolumetricSource(
+        implementation=_source_call(solver), stateless=True
+    )
+    ncp = exahype2.api.NonconservativeProduct(
+        implementation=_ncp_call(solver), stateless=True
+    )
+    for term, names in [
+        (source, [derivatives.argument_name]),
+        (ncp, [derivatives.argument_name, derivatives.delta_argument_name]),
+    ]:
+        signature = solver.signature_of(term)
+        for name in names:
+            assert re.search(rf"\b{name}\b", signature)
+            assert re.search(rf"\b{name}\b", term.implementation)
 
 
 def test_so_solver_initialises_the_evolved_unknowns_only():
     solver = exagrype.api.FOSOCCZ4Solver("SO")
     term = solver.get_pde_term("initPointWisely")
     assert "gaugeWaveEvolvedVariables(Q, x, 0.0);" in term.implementation
-    assert "derivatives" not in term.implementation
-    assert "derivatives" not in solver.signature_of(term)
+    assert solver.derivatives.argument_name not in term.implementation
+    assert solver.derivatives.argument_name not in solver.signature_of(term)
 
 
 @pytest.mark.parametrize(
@@ -692,21 +719,23 @@ def test_reconstruction_adapts_to_the_larger_halo_of_the_dissipation_scheme(tmp_
     assert pair.reconstruction.numerical_scheme.halo_size == 3
 
 
-@pytest.mark.parametrize(
-    "solver_class", [exagrype.api.FOCCZ4Solver, exagrype.api.FOSOCCZ4Solver]
-)
-def test_pde_terms_are_stateless(solver_class):
+def test_kernel_terms_are_stateless(tmp_path):
     """!
     Finite Volumes and Finite Differences both call the static terms. The
-    non-conservative product is registered when the solver is realised
-    (test_realisation_registers_the_ncp_which_fits_the_numerical_scheme in
-    test_exagrype_ccz4_solver.py checks that it is stateless).
+    solver registers them when it is realised
+    (test_realisation_registers_the_kernel_terms in
+    test_exagrype_ccz4_solver.py checks the first-order solver).
     """
-    solver = solver_class("S")
-    for name in ["volumetricSource", "maxEigenvalue"]:
-        assert solver.get_pde_term(name, stateless=True).stateless
+    pair = exagrype.api.FOSOSolver("SO")
+    _realise(pair, tmp_path)
+    for term_class in [
+        exahype2.api.VolumetricSource,
+        exahype2.api.MaxEigenvalue,
+        exahype2.api.NonconservativeProduct,
+    ]:
+        assert pair.ccz4.get_pde_term(term_class.NAME, stateless=True).stateless
         with pytest.raises(KeyError):
-            solver.get_pde_term(name)
+            pair.ccz4.get_pde_term(term_class.NAME)
 
 
 def test_reconstructions_of_the_ccz4_solver_run_in_parallel(tmp_path):

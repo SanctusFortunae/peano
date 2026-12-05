@@ -17,7 +17,8 @@ namespace {
   constexpr int VectorB         = 20;
   constexpr int ShiftDerivative = 28;
 
-  constexpr int    CCZ4LapseType = 1;
+  constexpr exagrype::ccz4::LapseType CCZ4LapseType
+    = exagrype::ccz4::LapseType::OnePlusLog;
   constexpr double CCZ4c         = 1.0;
   constexpr double CCZ4e         = 1.0;
   constexpr double CCZ4f         = 0.75;
@@ -25,6 +26,7 @@ namespace {
   constexpr double CCZ4itau      = 1.0;
   constexpr double CCZ4eta       = 1.0;
   constexpr double CCZ4k1        = 0.1;
+  constexpr int    CCZ4k1Rescaled = 0;
   constexpr double CCZ4k2        = 0.0;
   constexpr double CCZ4k3        = 0.5;
 
@@ -69,8 +71,8 @@ void exagrype::ccz4::tests::GammaDriverTest::testSourceOfBothVariants() {
   initPerturbedSpacetime(Q, gradQ);
 
   double shifting[Unknowns], nonShifting[Unknowns];
-  exagrype::ccz4::sourceFirstOrder(shifting, shifting + 25, Q, Q + 25, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, 1, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k2, CCZ4k3);
-  exagrype::ccz4::sourceFirstOrder(nonShifting, nonShifting + 25, Q, Q + 25, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, 0, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k2, CCZ4k3);
+  exagrype::ccz4::sourceFirstOrder(shifting, shifting + 25, Q, Q + 25, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, 1, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k1Rescaled, CCZ4k2, CCZ4k3);
+  exagrype::ccz4::sourceFirstOrder(nonShifting, nonShifting + 25, Q, Q + 25, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, 0, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k1Rescaled, CCZ4k2, CCZ4k3);
 
   double expectedDifference[Unknowns] = {0.0};
   for (int i = 0; i < 3; i++) {
@@ -87,8 +89,8 @@ void exagrype::ccz4::tests::GammaDriverTest::testSourceOfBothVariants() {
   }
 
   double shiftingSecondOrder[25], nonShiftingSecondOrder[25];
-  exagrype::ccz4::sourceSecondOrder(shiftingSecondOrder, Q, Q + 25, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, 1, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k2, CCZ4k3);
-  exagrype::ccz4::sourceSecondOrder(nonShiftingSecondOrder, Q, Q + 25, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, 0, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k2, CCZ4k3);
+  exagrype::ccz4::sourceSecondOrder(shiftingSecondOrder, Q, Q + 25, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, 1, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k1Rescaled, CCZ4k2, CCZ4k3);
+  exagrype::ccz4::sourceSecondOrder(nonShiftingSecondOrder, Q, Q + 25, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, 0, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k1Rescaled, CCZ4k2, CCZ4k3);
   for (int i = 0; i < 25; i++) {
     validateNumericalEqualsWithEpsWithParams1(shiftingSecondOrder[i], nonShiftingSecondOrder[i], Tolerance, i);
   }
@@ -130,7 +132,7 @@ void exagrype::ccz4::tests::GammaDriverTest::testFrozenShift() {
 
   for (int CCZ4b = 0; CCZ4b < 2; CCZ4b++) {
     double S[Unknowns];
-    exagrype::ccz4::sourceFirstOrder(S, S + 25, Q, Q + 25, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k2, CCZ4k3);
+    exagrype::ccz4::sourceFirstOrder(S, S + 25, Q, Q + 25, CCZ4LapseType, CCZ4c, CCZ4e, CCZ4f, CCZ4b, CCZ4s, CCZ4itau, CCZ4eta, CCZ4k1, CCZ4k1Rescaled, CCZ4k2, CCZ4k3);
     for (int i = 0; i < 3; i++) {
       validateNumericalEqualsWithParams2(S[Shift + i], 0.0, CCZ4b, i);
       validateNumericalEqualsWithParams2(S[VectorB + i], 0.0, CCZ4b, i);

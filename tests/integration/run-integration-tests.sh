@@ -2,8 +2,8 @@
 # This file is part of the Peano project. For conditions of distribution and
 # use, please see the copyright notice at www.peano-framework.org
 #
-# Run the three studies of the ExaHyPE 2 integration test with short end times,
-# i.e. at most 20 time steps per run. See
+# Run the four studies of the ExaHyPE 2 integration test with short end times,
+# i.e. at most 20 time steps per run, apart from the single black hole. See
 # documentation/exahype2/integration-test/SKILL.md for how to read the results.
 #
 #   tests/integration/run-integration-tests.sh <work directory>
@@ -28,6 +28,10 @@
 POINT_SOURCE_END_TIME=0.009
 ENTROPY_WAVE_END_TIME=0.00158
 GAUGE_WAVE_END_TIME=0.0185
+## The single black hole takes more than 20 time steps on its refined meshes: Its
+## coarsest time step size is some 0.09, and the Runge-Kutta runs refine the mesh
+## while they time step.
+SINGLE_BLACK_HOLE_END_TIME=0.3
 
 if [ $# -ne 1 ]; then
   echo "usage: $0 <work directory outside of the repository>" >&2
@@ -56,7 +60,7 @@ watchdog() {
     for process in /proc/[0-9]*; do
       executable=$(readlink "$process/exe" 2>/dev/null)
       case "$executable" in
-        "$WORK"/*/gauge-wave | "$WORK"/*/smooth-convergence-test | "$WORK"/*/point-source)
+        "$WORK"/*/gauge-wave | "$WORK"/*/smooth-convergence-test | "$WORK"/*/point-source | "$WORK"/*/single-black-hole)
           pid=${process#/proc/}
           age=$(ps -o etimes= -p "$pid" | tr -d ' ')
           if [ -n "$age" ] && [ "$age" -gt "$RUN_TIMEOUT" ]; then
@@ -94,5 +98,7 @@ study entropy-wave exahype2/euler/smooth-convergence-test/convergence-study.py \
   --end-time $ENTROPY_WAVE_END_TIME
 study gauge-wave exagrype/gauge-wave/convergence-study.py \
   --end-time $GAUGE_WAVE_END_TIME --output-directory "$WORK/gauge-wave/out"
+study single-black-hole exagrype/single-black-hole/integration-study.py \
+  --end-time $SINGLE_BLACK_HOLE_END_TIME
 
 exit $FAILED

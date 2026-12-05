@@ -1,0 +1,74 @@
+/**
+
+@page benchmarks_exagrype_ccz4_kernel_timing Time per call of the CCZ4 kernels
+
+The pointwise kernels of exagrype::ccz4 dominate the cost of a CCZ4 time
+step: the Finite Differences (exahype2.api.rkfd4) evaluate the source once
+and the non-conservative product three times, once per normal, in each grid
+cell and Runge-Kutta stage. This benchmark times these kernels on their own,
+without patches, mesh or task graph:
+
+- exagrype::ccz4::sourceFirstOrder() and exagrype::ccz4::sourceSecondOrder(),
+- exagrype::ccz4::ncpFirstOrder() and exagrype::ccz4::ncpSecondOrder(), with
+  the normal changing from call to call,
+- exagrype::ccz4::maxEigenvalue(),
+
+for CCZ4s = 0 (frozen shift, as in the gauge wave) and CCZ4s = 1 (Gamma
+driver, as for black holes), with the 1+log slicing and the other parameters
+of the black hole setups. "Per grid point" is the source plus three
+non-conservative products. The kernels see 4096 random states close to flat
+spacetime, which fit into the cache, i.e. the benchmark measures the compute
+cost of the kernels. Each number is the minimum over seven rounds of 50
+sweeps over all states.
+
+The kernels are taken from the ExaGRyPE library of a Peano build, i.e. they
+are compiled with the flags of that build. The
+benchmark is meant to compare versions of the kernels: build it against two
+Peano builds with the same kernel signatures, run both alternately, and
+compare the minima. On the machine below, repeated runs differ by about two
+percent.
+
+Why the kernels are written the way they are, and the numbers before and
+after the rewrite, is documented in
+src/exagrype/ccz4/adrs/0009-the-kernels-do-few-operations.md.
+
+# Build and run
+
+The program is a CMake project of its own, which finds Peano through the
+CMake package of a Peano build with ExaGRyPE (-DENABLE_EXAGRYPE=ON):
+
+    cmake -S benchmarks/exagrype/ccz4-kernel-timing -B <directory> -DCMAKE_PREFIX_PATH=<Peano build>
+    cmake --build <directory>
+    <directory>/ccz4-kernel-timing [states] [repetitions]
+
+The optional arguments set the number of states (default 4096) and of
+sweeps per round (default 50).
+
+# Example output
+
+Apple M2 Pro, Apple clang 14.0.3, release build of Peano (-O3), one thread,
+kernels of 2026-12-01:
+
+    kernel              CCZ4s  ns per call
+    sourceFirstOrder        0        157.1
+    sourceSecondOrder       0        102.7
+    ncpFirstOrder           0         92.4
+    ncpSecondOrder          0         77.8
+    FO per grid point       0        434.2
+    SO per grid point       0        336.0
+    sourceFirstOrder        1        156.5
+    sourceSecondOrder       1        101.8
+    ncpFirstOrder           1        147.4
+    ncpSecondOrder          1         76.7
+    FO per grid point       1        598.6
+    SO per grid point       1        331.8
+    maxEigenvalue           -          3.7
+
+# History
+
+The benchmark replaces @ref benchmarks_exagrype_kernel_benchmarks as the
+way to time the CCZ4 kernels. That one builds the CCZ4 solver of the former
+application applications/exahype2/ccz4 with the DSL kernels and does not
+run with the current code base.
+
+*/
