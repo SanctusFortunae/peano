@@ -161,6 +161,22 @@ namespace peano4 {
      * time consuming.
      *
      *
+     * ## Tolerance of refine events
+     *
+     * Refine events are merged with a tolerance of 0 by default: Two refine
+     * events are fused only if their union is a box (up to round-off; the
+     * adjacency test works with the copies of enlargeForMerger()). A positive
+     * tolerance lets the merger fuse two boxes whose bounding box covers more
+     * than the two boxes, i.e. cells which have not asked for refinement. As
+     * the merger is greedy along a fixed order of the axes, which cells these
+     * are depends on the orientation of the region, and the refinement pattern
+     * of a rotated setup would not be the rotated pattern (see
+     * tests::GridControlEventTest::testRotationalSymmetryOfRefinementPattern()).
+     * The price is a slightly higher number of refine events: The FV single
+     * black hole with three AMR levels yields 27 instead of 21 refine events,
+     * but refines fewer cells.
+     *
+     *
      * ## Properties
      *
      * The algorithm has to be idempotent, i.e. if we invoke it multiple times
@@ -168,14 +184,20 @@ namespace peano4 {
      *
      * @param events Set of events which we try to merge
      *
-     * @param Tolerance Relative tolerance passed into the actual merger, i.e.
-     *   the tolerance at which two events are merged, even though they might
-     *   not exactly be adjacent. A default of 10% (relative tolerance) is
-     *   sufficient for most cases, but there might be situation where a larger
-     *   tolerance is reasonable to ensure that some events which are slightly
-     *   disjoint are actually merged, too.
+     * @param Tolerance Relative tolerance passed into the actual merger of the
+     *   erase events, i.e. the tolerance at which two events are merged, even
+     *   though they might not exactly be adjacent. A default of 10% (relative
+     *   tolerance) is sufficient for most cases, but there might be situation
+     *   where a larger tolerance is reasonable to ensure that some events
+     *   which are slightly disjoint are actually merged, too.
+     *
+     * @param RefineTolerance Relative tolerance for the merger of the refine
+     *   events. Keep the default of 0 unless you accept refinement patterns
+     *   which depend on the orientation of the mesh (see above).
      */
-    std::vector<GridControlEvent> merge(std::vector<GridControlEvent> events, const double Tolerance = 0.1);
+    std::vector<GridControlEvent> merge(
+      std::vector<GridControlEvent> events, const double Tolerance = 0.1, const double RefineTolerance = 0.0
+    );
 
     /**
      * Shrink or expand the merged refinement boxes before the tree evaluates them

@@ -138,7 +138,8 @@ std::string peano4::grid::toString(const std::list<GridControlEvent>& events) {
 
 std::vector<peano4::grid::GridControlEvent> peano4::grid::merge(
   std::vector<GridControlEvent> events,
-  [[maybe_unused]] const double Tolerance
+  const double                  Tolerance,
+  const double                  RefineTolerance
 ) {
   logTraceInWith1Argument("merge(...)", events.size());
 
@@ -168,7 +169,10 @@ std::vector<peano4::grid::GridControlEvent> peano4::grid::merge(
     ) << " erase event(s) by eliminating erase events that overlap with refinement"
   );
 
-  internal::mergeAdjacentRefinementEvents(refineEvents, Tolerance);
+  // Refine events must not cover cells which have not asked for refinement,
+  // as the refinement pattern otherwise depends on the merge order and hence
+  // on the orientation of the mesh. See merge()'s documentation.
+  internal::mergeAdjacentRefinementEvents(refineEvents, RefineTolerance);
   internal::mergeAdjacentRefinementEvents(eraseEvents, Tolerance);
   logDebug(
     "merge(...)",

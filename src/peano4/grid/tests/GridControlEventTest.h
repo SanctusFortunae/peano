@@ -141,17 +141,16 @@ peano4::grid::merge(...)  merge two adjacent events ((refinementControl=Refine,o
      * does not interfere. The refined cells have to be invariant under the
      * same rotations as the requests (one rotation in 2d, three in 3d).
      *
-     * As of 2026-12-05 the test still fails for larger balls (radius^2=10),
-     * in 2d and 3d. postprocessMergedRefinementBoxes() no longer depends on
-     * how merge() decomposes a region into boxes, as it expands isolated
-     * requests only. But merge() fuses two boxes if their bounding box
-     * covers at most 10% more than the boxes themselves (merge tolerance
-     * 0.1), and it does so greedily along a fixed order of the axes. The
-     * bounding boxes hence cover cells which have not asked for refinement,
-     * and which cells these are depends on the orientation of the region.
-     * With a merge tolerance of 0, the pattern of the single black hole
-     * benchmark (benchmarks/exagrype/single-black-hole/integration-study.py)
-     * is invariant on all levels.
+     * Two ingredients make the pattern invariant. First,
+     * postprocessMergedRefinementBoxes() must not depend on how merge()
+     * decomposes a region into boxes, so it expands isolated requests only.
+     * Second, merge() fuses refine events with a tolerance of 0. With the
+     * former default of 0.1, merge() fused two boxes if their bounding box
+     * covered at most 10% more than the boxes themselves, greedily along a
+     * fixed order of the axes. The bounding boxes then covered cells which
+     * had not asked for refinement, and which cells these were depended on
+     * the orientation of the region: the test failed for radius^2=10 in 2d
+     * and 3d.
      */
     void testRotationalSymmetryOfRefinementPattern();
   public:
