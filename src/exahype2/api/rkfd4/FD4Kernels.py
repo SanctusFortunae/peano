@@ -44,10 +44,15 @@
 #   they need a halo H of at least two. The kernels are written for an
 #   arbitrary halo H, so subclasses of the numerical scheme can add wider
 #   stencils (@ref exagrype.api.FD4WithKODissipation).
-# - The PDE terms are handed the patch centre and the patch size rather
-#   than the grid cell's centre and size, as DSLHyPE has no notion of the
-#   individual grid cell's position. The Finite Volume kernels of
-#   exahype2.api.fv share this simplification.
+# - Flux, maximum eigenvalue, volumetric source and non-conservative
+#   product receive the centre of the grid cell they are evaluated for,
+#   halo grid cells included, and the non-conservative product receives
+#   the grid spacing h/NC instead of the patch size. The functions below
+#   hand over the patch centre x and the patch size h, which DSLHyPE
+#   replaces per grid cell
+#   (@ref exahype2.api.dslhype.SyntaxTree.DataBlockConstructionFromFunction).
+#   The Finite Volume kernels of exahype2.api.fv do the same, with the
+#   face centre for the non-conservative product.
 #
 # The functions replace the legacy timeStepWithFD4() of
 # exahype2.solvers.rkfd.fd4, which was three-dimensional only, passed

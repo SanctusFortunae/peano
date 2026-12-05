@@ -15,6 +15,32 @@ namespace exagrype {
   namespace ccz4 {
 
       /**
+       * Slicing condition, i.e. the equation of the lapse
+       *
+       * The lapse obeys
+       * @f$ \partial_t \alpha = -\alpha^2 g(\alpha) (K - 2 c \Theta) @f$
+       * plus its advection along the shift:
+       *
+       * - Harmonic: harmonic slicing, @f$ g = 1 @f$.
+       * - OnePlusLog: 1+log slicing, @f$ g = 2/\alpha @f$, the usual
+       *   choice for black holes, as the lapse collapses inside the horizon.
+       * - Frozen: @f$ g = 0 @f$, i.e. the lapse is only advected along the
+       *   shift. With a lapse of one and a vanishing shift, this is the
+       *   synchronous gauge.
+       *
+       * The Python solvers emit the choice as the constant CCZ4LapseType
+       * (exagrype.api.CCZ4SolverBase.LapseType, with the same names). An
+       * enumeration instead of an integer makes scripts, generated code and
+       * kernels name the slicing they use
+       * (src/exagrype/ccz4/adrs/0010-the-slicing-is-an-enumeration.md).
+       */
+      enum class LapseType {
+        Harmonic,
+        OnePlusLog,
+        Frozen
+      };
+
+      /**
        * Non-conservative product of the first-order CCZ4 formulation.
        *
        * The 58 entries of CCZ4 (see @ref page_exagrype_foccz4) are handed
@@ -34,6 +60,15 @@ namespace exagrype {
        * advection terms and the terms of the secondary entries which the
        * first-order formulation needs, and it only writes the 25 primary
        * entries of its result.
+       *
+       * The kernels evolve phi = Q[24] itself, with the gradients
+       * @f$ P_i = \partial_i \phi @f$ and @f$ A_i = \partial_i \alpha @f$
+       * (src/exagrype/ccz4/adrs/0008-the-kernels-evolve-phi.md). They skip
+       * the terms which vanish for CCZ4s = 0 or CCZ4mu = 0, and they take the
+       * curvature terms from CurvatureTerms.h. They are written for few
+       * operations, and a rewrite only stays if it is measurably faster
+       * (src/exagrype/ccz4/adrs/0009-the-kernels-do-few-operations.md,
+       * benchmarks/exagrype/ccz4-kernel-timing).
        *
        * Neither variant holds the advection terms
        * @f$ \beta^k \partial_k Q_q @f$ which need the derivative of the
@@ -58,10 +93,14 @@ namespace exagrype {
        * @param gradQ The derivative of the 25 primary entries along normal.
        * @param gradQaux The derivative of the 33 secondary entries along normal.
        * @param normal Axis along which the derivatives are given.
+       * @param CCZ4LapseType Slicing condition (@ref LapseType).
        * @param CCZ4b Integer switch: variant of the Gamma driver. 1 is the
        *   shifting shift, 0 the non-shifting shift (see below).
        * @param CCZ4s Integer switch: 1 evolves the shift (Gamma driver), 0
        *   freezes it.
+       * @param CCZ4mu Coefficient of the terms in the equation of the
+       *   derivatives of the shift which damp the curl constraints of P and
+       *   D (first-order formulation; multiplied by CCZ4s). 0 skips them.
        *
        * The Gamma driver reads
        * @f$ \partial_t \beta^i = s ( b \beta^k B_k^i + f b^i ) @f$,
@@ -82,8 +121,9 @@ namespace exagrype {
        * (src/exagrype/ccz4/adrs/0002-ccz4b-selects-the-shifting-or-the-non-shifting-shift.md).
        *
        * The slicing condition is
-       * @f$ \partial_t \alpha = -\alpha^2 g(\alpha) (K - 2 c \Theta) @f$,
-       * i.e. there is no offset K0 for the trace of the extrinsic
+       * @f$ \partial_t \alpha = -\alpha^2 g(\alpha) (K - 2 c \Theta) @f$
+       * with g given by CCZ4LapseType (@ref LapseType), i.e. there is no
+       * offset K0 for the trace of the extrinsic
        * curvature, and K0 is no entry of CCZ4. The former parameters CCZ4ds
        * and CCZ4xi are fixed to one. The rationale is written down in
        * src/exagrype/ccz4/adrs/0001-ccz4-has-58-entries-and-integer-switches.md.
@@ -92,7 +132,7 @@ namespace exagrype {
       #pragma omp declare simd
       #endif
       void ncpFirstOrder(double* BgradQ, double* BgradQaux, const double* const Q, const double* const Qaux, const double* const gradQ, const double* const gradQaux, const int normal,
-        const int CCZ4LapseType,
+        const LapseType CCZ4LapseType,
         const double CCZ4c,
         const double CCZ4e,
         const double CCZ4f,
@@ -108,7 +148,7 @@ namespace exagrype {
       #pragma omp declare simd
       #endif
       void ncpSecondOrder(double* BgradQ, const double* const Q, const double* const Qaux, const double* const gradQ, const double* const gradQaux, const int normal,
-        const int CCZ4LapseType,
+        const LapseType CCZ4LapseType,
         const double CCZ4c,
         const double CCZ4e,
         const double CCZ4f,
@@ -118,19 +158,37 @@ namespace exagrype {
       );
 
       /**
-       * The source term is one out of two terms that we use in our CCZ4
-       * formulation. As it is used within the compute kernel, we want to
-       * vectorise over it aggressively, hence the simd annotation.
+       * Source of the first-order CCZ4 formulation
        *
-       * Q and Qaux are the primary and the secondary entries as documented
-       * for @ref ncpFirstOrder(). S and Saux are the right-hand side for the
-       * two groups.
+       * The source holds the terms of CCZ4 which do not differentiate the
+       * 58 entries, the non-conservative product the others. Q and Qaux are
+       * the primary and the secondary entries as documented for
+       * @ref ncpFirstOrder(), which also describes the switches, the
+       * slicing and the variables. S and Saux are the
+       * right-hand side for the two groups. In OpenMP builds, the simd
+       * annotation lets the compiler vectorise the calls over grid cells.
+       *
+       * The damping coefficient @f$ \kappa_1 @f$ (CCZ4k1) enters the
+       * equations of @f$ \Theta @f$, K and @f$ \hat\Gamma^i @f$ as
+       * @f$ -\bar\kappa_1 (2 + \kappa_2) \Theta @f$,
+       * @f$ -3 \bar\kappa_1 (1 + \kappa_2) \Theta @f$ and
+       * @f$ -\bar\kappa_1 (\hat\Gamma^i - \tilde\Gamma^i) @f$, and
+       * through the time derivative of @f$ \hat\Gamma^i @f$ into the one
+       * of @f$ b^i @f$ (Gamma driver).
+       *
+       * @param CCZ4k1Rescaled Integer switch which selects
+       *   @f$ \bar\kappa_1 @f$. 0 takes @f$ \alpha \kappa_1 @f$, as the
+       *   CCZ4 papers write it. 1 takes @f$ \kappa_1 @f$, i.e. the
+       *   coefficient is rescaled by the lapse (Alic, Kastaun and Rezzolla
+       *   2013), so the damping does not vanish where the lapse collapses,
+       *   as it does inside black holes
+       *   (src/exagrype/ccz4/adrs/0012-a-switch-selects-alpha-kappa1-instead-of-kappa1.md).
        */
       #if defined(SharedOMP)
       #pragma omp declare simd
       #endif
       void sourceFirstOrder(double* S, double* Saux, const double* const Q, const double* const Qaux,
-        const int CCZ4LapseType,
+        const LapseType CCZ4LapseType,
         const double CCZ4c,
         const double CCZ4e,
         const double CCZ4f,
@@ -139,6 +197,7 @@ namespace exagrype {
         const double CCZ4itau,
         const double CCZ4eta,
         const double CCZ4k1,
+        const int CCZ4k1Rescaled,
         const double CCZ4k2,
         const double CCZ4k3
       );
@@ -150,7 +209,7 @@ namespace exagrype {
       #pragma omp declare simd
       #endif
       void sourceSecondOrder(double* S, const double* const Q, const double* const Qaux,
-        const int CCZ4LapseType,
+        const LapseType CCZ4LapseType,
         const double CCZ4c,
         const double CCZ4e,
         const double CCZ4f,
@@ -159,10 +218,22 @@ namespace exagrype {
         const double CCZ4itau,
         const double CCZ4eta,
         const double CCZ4k1,
+        const int CCZ4k1Rescaled,
         const double CCZ4k2,
         const double CCZ4k3
       );
 
+      /**
+       * Estimate of the largest characteristic speed along normal
+       *
+       * The routine bounds the speeds of light and of the gauge by
+       * @f$ \alpha \max(\sqrt{2}, e, c_{GLM}/\alpha, d_{GLM}/\alpha) @f$ with
+       * @f$ \alpha @f$ replaced by
+       * @f$ \max(1,\alpha) \max(1,\phi) / \sqrt{\min_i \tilde\gamma_{ii}} @f$,
+       * shifts them by the component of the shift along normal, and returns
+       * the largest absolute value, but at least one. It reads the 25 primary
+       * entries only, i.e. both formulations call it.
+       */
       #if defined(SharedOMP)
       #pragma omp declare simd
       #endif

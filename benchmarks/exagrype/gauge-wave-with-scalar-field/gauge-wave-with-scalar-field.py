@@ -183,7 +183,7 @@ if args.coupling == "outer-multiplicative":
                     rk_order=rk_order,
                     right_hand_side_kernel=Kernel.CentralDifferencesWithLopsidedAdvection,
                     advection_velocity=exagrype.api.FOCCZ4Solver.ADVECTION_VELOCITY,
-                    advected_quantities=solver.lopsided_advection_quantities(),
+                    advected_quantities=solver.advected_quantities(),
                 )
             else:
                 solver.numerical_scheme = Scheme(solver, patch_size, rk_order=rk_order)

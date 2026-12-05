@@ -604,6 +604,7 @@ class Solver(abc.ABC):
         # add_abstract_solver_method().
         self._abstract_solver_attributes: List[str] = []
         self._abstract_solver_methods: List[Tuple[str, Callable[[str], str]]] = []
+        self._abstract_solver_header_includes: List[str] = []
 
         # Deferred/local imports: these classes all subclass either one of
         # the Solver.* nested classes above or a class from a sibling
@@ -1008,6 +1009,21 @@ class Solver(abc.ABC):
 
         """
         self._abstract_solver_attributes.append(declaration)
+
+    def add_abstract_solver_header_include(self, header: str):
+        """!
+
+        Include header (e.g. "exagrype/ccz4/Kernels.h") in the generated
+        header Abstract<SolverName>.h. The includes of
+        add_user_solver_includes() go into the implementation file only, which
+        does not suffice if an attribute of add_abstract_solver_attribute() is
+        of a type declared in header, such as the constant of an enumeration.
+        Each header is included once, even if the project is generated
+        several times.
+
+        """
+        if header not in self._abstract_solver_header_includes:
+            self._abstract_solver_header_includes.append(header)
 
     def add_abstract_solver_method(
         self, declaration: str, definition_generator: Callable[[str], str]

@@ -39,7 +39,7 @@ class _RungeKuttaFD4(InnerCouplingGenerator):
                 rk_order=self.rk_order,
                 right_hand_side_kernel=Scheme.RightHandSideKernel.CentralDifferencesWithLopsidedAdvection,
                 advection_velocity=FOCCZ4Solver.ADVECTION_VELOCITY,
-                advected_quantities=solver.lopsided_advection_quantities(),
+                advected_quantities=solver.advected_quantities(),
             )
         return Scheme(solver, self.patch_size, rk_order=self.rk_order)
 

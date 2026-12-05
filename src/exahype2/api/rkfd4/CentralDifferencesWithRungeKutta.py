@@ -311,7 +311,12 @@ class CentralDifferencesWithRungeKutta(Solver.NumericalScheme):
           which hold the advection velocity, one per dimension. Pass the name
           of a variable with one entry per dimension (e.g. "shift" for
           exagrype.api.FOCCZ4Solver), or a list of names or indices. The
-          velocity may be an auxiliary variable.
+          velocity has to be an unknown: the scheme hands the lopsided
+          advection the patch of the unknowns with halo, which holds no
+          auxiliary variables, and names or indices of auxiliary variables
+          raise a ValueError. exahype2::fd::addLopsidedAdvection() itself
+          could read the velocity from auxiliary variables, but the scheme
+          passes it none.
 
         @param advected_quantities: List[str or int] or None
           Only for CentralDifferencesWithLopsidedAdvection: the unknowns

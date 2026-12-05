@@ -8,6 +8,7 @@ Before you start, ensure that you have configured and built Peano as specified f
 
 
 - ExaGRyPE (cross-link)
+  - \ref benchmarks_exagrype_ccz4_kernel_timing
   - \ref benchmarks_exagrype_kernel_benchmarks
   - \ref benchmarks_exagrype_gauge_wave
   - \ref benchmarks_exahype2_ccz4_single_black_hole
