@@ -1,6 +1,7 @@
 #include "GridControlEventTest.h"
 
 #include "../grid.h"
+#include "../AutomatonState.h"
 #include "../GridControlEvent.h"
 #include "peano4/utils/Loop.h"
 
@@ -324,6 +325,98 @@ void peano4::grid::tests::GridControlEventTest::testPostprocessMergedRefinementB
   validateEquals(checked, 5);
 }
 
+void peano4::grid::tests::GridControlEventTest::testRotationalSymmetryOfRefinementPattern() {
+  const int                                   N = 11;
+  const double                                h = 1.0 / 3.0;
+  const tarch::la::Vector<Dimensions, double> domainOffset(-10.0);
+  const tarch::la::Vector<Dimensions, double> domainWidth(20.0 + N * h);
+  const tarch::la::Vector<Dimensions, double> cellSize(h);
+  const tarch::la::Vector<Dimensions, double> targetH(h / 3.0 * 1.01);
+
+  auto lowerCorner = [&](const tarch::la::Vector<Dimensions, int>& cell) -> tarch::la::Vector<Dimensions, double> {
+    tarch::la::Vector<Dimensions, double> x;
+    for (int d = 0; d < Dimensions; d++) {
+      x(d) = cell(d) * h;
+    }
+    return x;
+  };
+
+  // Rotation by 90 degrees within the plane of the axes a and b
+  auto rotate = [&](const tarch::la::Vector<Dimensions, int>& cell, int a, int b) -> tarch::la::Vector<Dimensions, int> {
+    tarch::la::Vector<Dimensions, int> result = cell;
+    result(a)                                 = N - 1 - cell(b);
+    result(b)                                 = cell(a);
+    return result;
+  };
+
+  for (int radiusSquared : {1, 2, 5, 10}) {
+    // Requests: cells of a discrete ball around the centre cell
+    std::vector<GridControlEvent> events;
+    dfor(cell, N) {
+      int distanceSquared = 0;
+      for (int d = 0; d < Dimensions; d++) {
+        distanceSquared += (cell(d) - N / 2) * (cell(d) - N / 2);
+      }
+      if (distanceSquared <= radiusSquared) {
+        events.push_back(
+          GridControlEvent(GridControlEvent::RefinementControl::Refine, lowerCorner(cell), cellSize, targetH, cellSize)
+        );
+      }
+    }
+
+    const std::vector<GridControlEvent> boxes = peano4::grid::postprocessMergedRefinementBoxes(
+      peano4::grid::merge(events), domainOffset, domainWidth
+    );
+
+    // Cells which overlap a box mark their vertices
+    std::vector<bool> markedVertices(tarch::la::aPowI(Dimensions, N + 1), false);
+    dfor(cell, N) {
+      AutomatonState state;
+      state.setX(lowerCorner(cell));
+      state.setH(cellSize);
+      bool overlapsBox = false;
+      for (const auto& box : boxes) {
+        overlapsBox |= peano4::grid::overlaps(state, box) and tarch::la::allGreaterEquals(state.getH(), box.getH());
+      }
+      if (overlapsBox) {
+        dfor2(k) markedVertices[peano4::utils::dLinearised(cell + k, N + 1)] = true;
+        enddforx
+      }
+    }
+
+    // A cell is refined if one of its vertices is refined
+    std::vector<bool> refined(tarch::la::aPowI(Dimensions, N), false);
+    dfor(cell, N) {
+      dfor2(k) if (markedVertices[peano4::utils::dLinearised(cell + k, N + 1)]) {
+        refined[peano4::utils::dLinearised(cell, N)] = true;
+      }
+      enddforx
+    }
+
+    for (int a = 0; a < Dimensions; a++) {
+      for (int b = a + 1; b < Dimensions; b++) {
+        int numberOfCellsBreakingSymmetry = 0;
+        int numberOfRefinedCells          = 0;
+        dfor(cell, N) {
+          const bool isRefined        = refined[peano4::utils::dLinearised(cell, N)];
+          const bool isRotatedRefined = refined[peano4::utils::dLinearised(rotate(cell, a, b), N)];
+          numberOfRefinedCells += isRefined ? 1 : 0;
+          numberOfCellsBreakingSymmetry += (isRefined != isRotatedRefined) ? 1 : 0;
+        }
+        validateWithParams6(
+          numberOfCellsBreakingSymmetry == 0,
+          radiusSquared,
+          a,
+          b,
+          numberOfRefinedCells,
+          numberOfCellsBreakingSymmetry,
+          peano4::grid::toString(boxes)
+        );
+      }
+    }
+  }
+}
+
 void peano4::grid::tests::GridControlEventTest::run() {
   testMethod(testMerge1);
   testMethod(testMerge2);
@@ -331,6 +424,7 @@ void peano4::grid::tests::GridControlEventTest::run() {
   testMethod(testSortWithinMerge);
   testMethod(testMergeDoesNotFillGaps);
   testMethod(testPostprocessMergedRefinementBoxes);
+  testMethod(testRotationalSymmetryOfRefinementPattern);
 }
 
 #ifdef UseTestSpecificCompilerSettings

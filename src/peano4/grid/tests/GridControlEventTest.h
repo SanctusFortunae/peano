@@ -123,6 +123,37 @@ peano4::grid::merge(...)  merge two adjacent events ((refinementControl=Refine,o
      * boundary are expanded by 10%. An erase event stays unaltered.
      */
     void testPostprocessMergedRefinementBoxes();
+
+    /**
+     * The refinement pattern has to be invariant under 90 degree rotations
+     *
+     * We take refinement requests which are invariant under all 90 degree
+     * rotations of the mesh: All cells of a lattice of 11^d cells whose centre
+     * lies within a ball around the lattice's centre cell, for several radii.
+     * The requests are unscaled cell boxes, as exahype2::RefinementControl
+     * issues them. They run through merge() and
+     * postprocessMergedRefinementBoxes(), and the test then derives the cells
+     * which the spacetree would refine: every cell which overlaps a box
+     * (peano4::grid::overlaps(), i.e. the closed interval, plus the mesh size
+     * test of Spacetree::evaluateGridControlEvents()) marks its vertices, and
+     * every cell with a marked vertex is refined. The lattice lies far away
+     * from the domain boundary, so the boundary rule of the postprocessing
+     * does not interfere. The refined cells have to be invariant under the
+     * same rotations as the requests (one rotation in 2d, three in 3d).
+     *
+     * As of 2026-12-05 the test fails: merge() fuses the boxes greedily along
+     * a fixed order of the axes, i.e. it decomposes a symmetric region into
+     * boxes which depend on its orientation. With a merge tolerance of 10%,
+     * the bounding boxes furthermore cover cells which have not asked for
+     * refinement. And postprocessMergedRefinementBoxes() expands a box if it
+     * is a single cell and shrinks it otherwise, i.e. its outcome depends on
+     * this decomposition, too. For the ball with radius^2=2 in 3d, which is
+     * the second AMR level of the single black hole benchmark
+     * (benchmarks/exagrype/single-black-hole/integration-study.py), the
+     * layers next to the centre are plus shapes, which merge() splits into
+     * one column and two single cells. Only the latter are expanded.
+     */
+    void testRotationalSymmetryOfRefinementPattern();
   public:
     GridControlEventTest();
     virtual void run() override;
