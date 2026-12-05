@@ -44,10 +44,15 @@
 #   they need a halo H of at least two. The kernels are written for an
 #   arbitrary halo H, so subclasses of the numerical scheme can add wider
 #   stencils (@ref exagrype.api.FD4WithKODissipation).
-# - The PDE terms are handed the patch centre and the patch size rather
-#   than the grid cell's centre and size, as DSLHyPE has no notion of the
-#   individual grid cell's position. The Finite Volume kernels of
-#   exahype2.api.fv share this simplification.
+# - Flux, maximum eigenvalue, volumetric source and non-conservative
+#   product receive the centre of the grid cell they are evaluated for,
+#   halo grid cells included, and the non-conservative product receives
+#   the grid spacing h/NC instead of the patch size. The functions below
+#   hand over the patch centre x and the patch size h, which DSLHyPE
+#   replaces per grid cell
+#   (@ref exahype2.api.dslhype.SyntaxTree.DataBlockConstructionFromFunction).
+#   The Finite Volume kernels of exahype2.api.fv do the same, with the
+#   face centre for the non-conservative product.
 #
 # The functions replace the legacy timeStepWithFD4() of
 # exahype2.solvers.rkfd.fd4, which was three-dimensional only, passed
@@ -107,7 +112,7 @@ def rightHandSideWithFD43D(patchData: "::exahype2::CellData<double, double>&") -
     output = 0.0 * input[0:NumberOfUnknowns, 0:NC, 0:NC, 0:NC]
 
     if volumetricSource:
-        source = DataBlock([[0, NumberOfUnknowns], [0, NC], [0, NC], [0, NC], [0, N]], eval("volumetricSource", input[:, 0:NC, 0:NC, 0:NC], x, t))
+        source = DataBlock([[0, NumberOfUnknowns], [0, NC], [0, NC], [0, NC], [0, N]], eval("volumetricSource", input[:, 0:NC, 0:NC, 0:NC], getVolumeCentre(x, h, NC), t))
         output = output + source
 
     if flux:
@@ -120,7 +125,7 @@ def rightHandSideWithFD43D(patchData: "::exahype2::CellData<double, double>&") -
 
     if nonconservativeProduct:
         delta_x = (1.0 / 12.0) * (input[:, -2:NC-2, 0:NC, 0:NC] - 8.0 * input[:, -1:NC-1, 0:NC, 0:NC] + 8.0 * input[:, 1:NC+1, 0:NC, 0:NC] - input[:, 2:NC+2, 0:NC, 0:NC])
-        ncp_x = DataBlock([[0, NumberOfUnknowns], [0, NC], [0, NC], [0, NC], [0, N]], eval("nonconservativeProduct", input[:, 0:NC, 0:NC, 0:NC], delta_x, x, h, t, dt, 0))
+        ncp_x = DataBlock([[0, NumberOfUnknowns], [0, NC], [0, NC], [0, NC], [0, N]], eval("nonconservativeProduct", input[:, 0:NC, 0:NC, 0:NC], delta_x, x, getVolumeSize(h, NC), t, dt, 0))
         output = output - NC / h(0) * ncp_x
 
         delta_y = (1.0 / 12.0) * (input[:, 0:NC, -2:NC-2, 0:NC] - 8.0 * input[:, 0:NC, -1:NC-1, 0:NC] + 8.0 * input[:, 0:NC, 1:NC+1, 0:NC] - input[:, 0:NC, 2:NC+2, 0:NC])

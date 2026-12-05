@@ -34,6 +34,9 @@ class CCZ4SolverBase(exahype2.api.Solver):
     The base class appends the advection terms to the non-conservative
     product if the numerical scheme does not add them
     (@ref exagrype.api.CCZ4SolverBase.CCZ4SolverBase.ncp_adds_advection()).
+    It registers the source, the maximum eigenvalue and the
+    non-conservative product when the solver is realised, not when it is
+    created (@ref exagrype.api.CCZ4SolverBase.CCZ4SolverBase._register_kernel_terms()).
 
     @ref exagrype.api.FOCCZ4Solver, @ref exagrype.api.FOSOCCZ4Solver
 
@@ -64,8 +67,40 @@ class CCZ4SolverBase(exahype2.api.Solver):
         OnlyFinalSolution = 1
         IntermediateSteps = 2
 
+    class LapseType(enum.Enum):
+        """!
+
+        Slicing condition, i.e. the equation of the lapse
+
+        - Harmonic: harmonic slicing. This is the default.
+        - OnePlusLog: 1+log slicing, the usual choice for black holes.
+        - Frozen: the lapse is only advected along the shift. With a lapse of
+          one and a vanishing shift, this is the synchronous gauge.
+
+        The names are the ones of the C++ enumeration exagrype::ccz4::LapseType,
+        which documents the equations, and the solver emits the member as the
+        constant CCZ4LapseType of its generated class. The parameter
+        CCZ4LapseType accepts the members only, no integers, so a script
+        states which slicing it uses
+        (src/exagrype/ccz4/adrs/0010-the-slicing-is-an-enumeration.md).
+
+        """
+
+        Harmonic = enum.auto()
+        OnePlusLog = enum.auto()
+        Frozen = enum.auto()
+
+        @classmethod
+        def cpp_type(cls) -> str:
+            """! The C++ enumeration, as the generated code names it"""
+            return "::exagrype::ccz4::LapseType"
+
+        def cpp_name(self) -> str:
+            """! The member in C++, e.g. ::exagrype::ccz4::LapseType::OnePlusLog"""
+            return f"{self.cpp_type()}::{self.name}"
+
     DefaultParameters = {
-        "CCZ4LapseType": 0,
+        "CCZ4LapseType": LapseType.Harmonic,
         "CCZ4c": 1.0,
         "CCZ4e": 1.0,
         "CCZ4f": 0.75,
@@ -74,31 +109,41 @@ class CCZ4SolverBase(exahype2.api.Solver):
         "CCZ4itau": 1.0,
         "CCZ4eta": 1.0,
         "CCZ4k1": 0.1,
+        "CCZ4k1Rescaled": 1,
         "CCZ4k2": 0.0,
         "CCZ4k3": 0.5,
         "CCZ4GLMc": 1.2,
         "CCZ4GLMd": 2.0,
         "CCZ4mu": 0.2,
+        "SecondOrder": None,
     }
     """!
 
     Default values of the CCZ4 parameters, taken from the legacy ExaGRyPE
-    gauge wave setup: harmonic slicing (CCZ4LapseType=0) and a shift which
+    gauge wave setup: harmonic slicing (LapseType.Harmonic) and a shift which
     does not evolve (CCZ4s=0). The legacy black hole runs use 1+log slicing
-    (CCZ4LapseType=1) and the Gamma driver (CCZ4s=1) in its shifting shift
-    variant (CCZ4b=1, which only matters once the shift evolves). Integer
-    values become int constants of the generated solver class, all others
-    double constants.
+    (LapseType.OnePlusLog) and the Gamma driver (CCZ4s=1) in its shifting
+    shift variant (CCZ4b=1, which only matters once the shift evolves).
+    CCZ4LapseType becomes a constant of the C++ enumeration
+    exagrype::ccz4::LapseType in the generated solver class, integer values
+    become int constants, all others double constants.
 
-    The integer parameters are switches:
+    CCZ4LapseType takes a member of
+    @ref exagrype.api.CCZ4SolverBase.CCZ4SolverBase.LapseType. The integer
+    parameters are switches:
 
-    - CCZ4LapseType: 0 for harmonic slicing, 1 for 1+log slicing.
     - CCZ4b: variant of the Gamma driver, if the shift evolves. 1 is the
       shifting shift, i.e. the equations of the shift, of b and of the
       derivatives of the shift hold their advection terms. 0 is the
       non-shifting shift without these terms
       (exagrype::ccz4::ncpFirstOrder()).
     - CCZ4s: 1 evolves the shift (Gamma driver), 0 freezes it.
+    - CCZ4k1Rescaled: 1 (the default, what the code always did) takes the
+      damping coefficient CCZ4k1 of Theta, K and Ghat (and hence b) as it
+      is, i.e. kappa1 is rescaled by the lapse, which keeps the damping
+      alive where the lapse collapses, as black holes need it. 0 multiplies
+      CCZ4k1 with the lapse, as the CCZ4 papers write it
+      (exagrype::ccz4::sourceFirstOrder()).
 
     Whether the first-order or the second-order formulation is solved is
     not a parameter: Pick exagrype.api.FOCCZ4Solver or
@@ -106,14 +151,26 @@ class CCZ4SolverBase(exahype2.api.Solver):
 
     Why there are 58 entries, why the switches are integers and why there
     are no parameters CCZ4ds and CCZ4xi is written down in
-    src/exagrype/ccz4/adrs/0001-ccz4-has-58-entries-and-integer-switches.md.
+    src/exagrype/ccz4/adrs/0001-ccz4-has-58-entries-and-integer-switches.md,
+    why the slicing condition is an enumeration in
+    src/exagrype/ccz4/adrs/0010-the-slicing-is-an-enumeration.md, and why
+    kappa1 has a switch which keeps the former form by default in
+    src/exagrype/ccz4/adrs/0012-a-switch-selects-alpha-kappa1-instead-of-kappa1.md.
 
     """
 
-    Switches = ("CCZ4LapseType", "CCZ4b", "CCZ4s")
+    Switches = ("CCZ4b", "CCZ4s", "CCZ4k1Rescaled")
     """!
 
     The integer parameters which accept 0 and 1 only.
+
+    """
+
+    KERNELS_HEADER = "exagrype/ccz4/Kernels.h"
+    """!
+
+    The header of the kernels. The generated header of the solver includes
+    it, as the constant CCZ4LapseType is of the type LapseType declared there.
 
     """
 
@@ -145,12 +202,14 @@ class CCZ4SolverBase(exahype2.api.Solver):
           The subclass has to add all entries of CCZ4 that it does not evolve
           as auxiliary variables, so the entries add up to 58.
 
-        @param parameters: Dict[str, Union[int, float]]
+        @param parameters: Dict[str, Union[int, float, LapseType]]
           CCZ4 parameters that differ from DefaultParameters, e.g.
-          {"CCZ4k1": 0.0}. Keys which are not in DefaultParameters are
-          rejected, as they most likely are typos. The switches
-          (@ref exagrype.api.CCZ4SolverBase.CCZ4SolverBase.Switches) have
-          to be the integers 0 or 1.
+          {"CCZ4k1": 0.0, "CCZ4LapseType": FOCCZ4Solver.LapseType.OnePlusLog}.
+          Keys which are not in DefaultParameters are rejected, as they most
+          likely are typos. CCZ4LapseType has to be a member of
+          @ref exagrype.api.CCZ4SolverBase.CCZ4SolverBase.LapseType, the
+          switches (@ref exagrype.api.CCZ4SolverBase.CCZ4SolverBase.Switches)
+          the integers 0 or 1.
 
         The solver has no initial condition. Add one as for any other solver,
         e.g. solver.add_pde_term(exagrype.api.initialvalues.gauge_wave()), or
@@ -168,6 +227,19 @@ class CCZ4SolverBase(exahype2.api.Solver):
                     f"Solver {name}: unknown CCZ4 parameter {key!r}. "
                     f"Available parameters are {list(self.DefaultParameters)}."
                 )
+            enumeration = type(self.DefaultParameters[key])
+            if issubclass(enumeration, enum.Enum) and not isinstance(
+                value, enumeration
+            ):
+                members = ", ".join(
+                    f"{enumeration.__qualname__}.{member.name}"
+                    for member in enumeration
+                )
+                raise TypeError(
+                    f"Solver {name}: CCZ4 parameter {key!r} takes a member of "
+                    f"exagrype.api.{enumeration.__qualname__} ({members}), "
+                    f"but got {value!r}"
+                )
             if key in self.Switches and (
                 isinstance(value, bool)
                 or not isinstance(value, int)
@@ -179,28 +251,34 @@ class CCZ4SolverBase(exahype2.api.Solver):
                 )
             self._parameters[key] = value
 
+        self.add_abstract_solver_header_include(self.KERNELS_HEADER)
         self.add_abstract_solver_attribute(
             'static_assert(Dimensions == 3, "CCZ4 (ExaGRyPE) is three-dimensional only");'
         )
         for key, value in self._parameters.items():
-            cpp_type = (
-                "int" if isinstance(self.DefaultParameters[key], int) else "double"
-            )
+            if isinstance(value, bool):
+                cpp_type, cpp_value = "bool", "true" if value else "false"
+            elif isinstance(value, CCZ4SolverBase.LapseType):
+                cpp_type, cpp_value = value.cpp_type(), value.cpp_name()
+            elif isinstance(self.DefaultParameters[key], int):
+                cpp_type, cpp_value = "int", value
+            else:
+                cpp_type, cpp_value = "double", value
             self.add_abstract_solver_attribute(
-                f"static constexpr {cpp_type} {key} = {value};"
+                f"static constexpr {cpp_type} {key} = {cpp_value};"
             )
 
         self.add_user_solver_includes(
-            """
-#include "exagrype/ccz4/Kernels.h"
+            f"""
+#include "{self.KERNELS_HEADER}"
 #include "exahype2/fd/CentralAdvection.h"
 #include "exagrype/initialvalues/InitialValues.h"
 #include "exagrype/initialvalues/ApplyTwoPunctures.h"
 """
         )
 
-        self._non_conservative_product = None
-        self._register_pde_terms()
+        # The terms which _register_kernel_terms() has added, by name
+        self._kernel_terms = {}
 
     def advected_quantities(self) -> List[str]:
         """!
@@ -382,11 +460,11 @@ class CCZ4SolverBase(exahype2.api.Solver):
 
         Create the solver's task graphs and insert the constraint enforcement
 
-        The routine first registers the non-conservative product, with the
-        advection terms if the numerical scheme does not add them
-        (@ref exagrype.api.CCZ4SolverBase.CCZ4SolverBase.ncp_adds_advection()).
-        The solver cannot do this earlier, as the numerical scheme is
-        assigned after the solver has been created. Afterwards, the routine
+        The routine first registers the source, the maximum eigenvalue and
+        the non-conservative product, the latter with the advection terms if
+        the numerical scheme does not add them
+        (@ref exagrype.api.CCZ4SolverBase.CCZ4SolverBase._register_kernel_terms()).
+        Afterwards, the routine
         calls the superclass, which lets the grid construction, the
         numerical scheme and the plotter add their tasks and generates the
         solver class with the PDE terms. If the constraint enforcement is
@@ -420,7 +498,7 @@ class CCZ4SolverBase(exahype2.api.Solver):
         logs the graph once more.
 
         """
-        self._register_non_conservative_product(self.ncp_adds_advection())
+        self._register_kernel_terms()
         super().generate_solver_realisation(
             exahype2_project,
             peano_project,
@@ -557,80 +635,95 @@ class CCZ4SolverBase(exahype2.api.Solver):
         """
         return dict(self._parameters)
 
-    def _register_pde_terms(self):
+    def _register_kernel_terms(self):
         """!
 
-        Register the source and the maximum eigenvalue
+        Register the source, the maximum eigenvalue and the non-conservative product
+
+        generate_solver_realisation() calls this routine, i.e. the solver has
+        none of these terms before it is realised:
+
+        - The non-conservative product depends on the numerical scheme, which
+          is assigned after the solver has been created: it adds the
+          advection terms of advected_quantities() with ADVECTION_VELOCITY
+          (_advection_implementation()) if the scheme does not
+          (@ref exagrype.api.CCZ4SolverBase.CCZ4SolverBase.ncp_adds_advection()).
+        - The hooks _source_implementation(), _max_eigenvalue_implementation()
+          and _ncp_implementation() may read attributes which a subclass sets
+          in its constructor, after the constructor of this class has run,
+          such as the auxiliary variables of exagrype.api.FOSOCCZ4Solver.
 
         The terms are stateless, i.e. static functions: they only use the
         compile-time constants of the solver and the kernels of
         exagrype::ccz4. Both the Finite Volumes (exahype2.api.fv) and the
-        Finite Differences (exahype2.api.rkfd4) call stateless terms. The
-        non-conservative product is not registered here: which one fits
-        depends on the numerical scheme, which is assigned after the solver
-        has been created, so generate_solver_realisation() registers it
-        (@ref exagrype.api.CCZ4SolverBase.CCZ4SolverBase._register_non_conservative_product()).
+        Finite Differences (exahype2.api.rkfd4) call stateless terms.
+
+        Why the source and the maximum eigenvalue are registered here, too,
+        is written down in
+        src/exagrype/ccz4/adrs/0011-the-solver-registers-its-kernel-terms-when-it-is-realised.md,
+        why the non-conservative product is in
+        src/exagrype/ccz4/adrs/0003-the-solver-picks-who-adds-the-advection.md.
 
         """
-        self.add_pde_term(
-            exahype2.api.VolumetricSource(
-                implementation=self._source_implementation(), stateless=True
-            )
+        self._register_kernel_term(
+            exahype2.api.VolumetricSource,
+            self._source_implementation(),
+            "_source_implementation()",
         )
-        self.add_pde_term(
-            exahype2.api.MaxEigenvalue(
-                implementation=self._max_eigenvalue_implementation(), stateless=True
-            )
+        self._register_kernel_term(
+            exahype2.api.MaxEigenvalue,
+            self._max_eigenvalue_implementation(),
+            "_max_eigenvalue_implementation()",
+        )
+        implementation = self._ncp_implementation()
+        if self.ncp_adds_advection():
+            implementation += self._advection_implementation()
+        self._register_kernel_term(
+            exahype2.api.NonconservativeProduct,
+            implementation,
+            "_ncp_implementation()",
         )
 
-    def _register_non_conservative_product(self, advection: bool):
+    def _register_kernel_term(self, term_class, implementation: str, hook: str):
         """!
 
-        Register the non-conservative product, with or without the advection terms
+        Register one stateless term, or replace the one of a former realisation
 
-        generate_solver_realisation() calls this routine, as the
-        non-conservative product depends on the numerical scheme
-        (@ref exagrype.api.CCZ4SolverBase.CCZ4SolverBase.ncp_adds_advection()).
-        The term calls the kernel of the formulation (_ncp_implementation())
-        and, if advection is set, adds the advection terms of
-        advected_quantities() with ADVECTION_VELOCITY
-        (_advection_implementation()). It replaces the term of a former
-        realisation, so a project can be generated several times.
+        A project can be generated several times, so the term of a former
+        realisation is replaced. Any other term of this name, i.e. one added
+        through add_pde_term(), is rejected: The solver would replace it
+        silently. Whoever needs another term derives a solver class and
+        overrides the hook which writes it.
 
-        Any other non-conservative product, i.e. one added through
-        add_pde_term(), is rejected: The solver would replace it silently, and
-        it could add advection terms which the scheme adds as well, or miss
-        them (src/exagrype/ccz4/adrs/0003-the-solver-picks-who-adds-the-advection.md).
-        Whoever needs another non-conservative product derives a solver class
-        and overrides _ncp_implementation().
+        @param term_class: exahype2.api.VolumetricSource, exahype2.api.MaxEigenvalue
+          or exahype2.api.NonconservativeProduct
 
-        @param advection: bool
-          Whether the term adds the advection terms.
+        @param implementation: str
+          C++ body of the term.
+
+        @param hook: str
+          The routine which writes the body, for the error message.
+
+        @exception ValueError if the solver holds a term of this name which it
+          has not registered itself.
 
         """
-        name = exahype2.api.NonconservativeProduct.NAME
+        name = term_class.NAME
+        own = self._kernel_terms.get(name)
         foreign = [
-            term
-            for term in self.pde_terms
-            if term.name == name and term is not self._non_conservative_product
+            term for term in self.pde_terms if term.name == name and term is not own
         ]
         if foreign:
             raise ValueError(
-                f"Solver {self.name}: a non-conservative product has been added "
-                f"with add_pde_term(). {type(self).__name__} registers its "
-                f"non-conservative product itself when it is realised, as the "
-                f"advection terms depend on the numerical scheme "
-                f"(ncp_adds_advection()), and would replace yours. Derive a "
-                f"solver class from {type(self).__name__} and override "
-                f"_ncp_implementation() instead."
+                f"Solver {self.name}: a {name} has been added with add_pde_term(). "
+                f"{type(self).__name__} registers its {name} itself when it is "
+                f"realised, and would replace yours. Derive a solver class from "
+                f"{type(self).__name__} and override {hook} instead."
             )
-        implementation = self._ncp_implementation()
-        if advection:
-            implementation += self._advection_implementation()
-        self._non_conservative_product = exahype2.api.NonconservativeProduct(
+        self._kernel_terms[name] = term_class(
             implementation=implementation, stateless=True
         )
-        self.add_pde_term(self._non_conservative_product)
+        self.add_pde_term(self._kernel_terms[name])
 
     def _ncp_implementation(self) -> str:
         """!

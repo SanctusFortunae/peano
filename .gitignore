@@ -334,6 +334,7 @@ src/unittests/UnitTests*
 *.out
 *.txt
 !src/exagrype/ahf/CMakeLists.txt
+!benchmarks/exagrype/ccz4-kernel-timing/CMakeLists.txt
 *.csv
 
 *.o.*
