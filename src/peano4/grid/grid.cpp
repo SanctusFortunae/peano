@@ -191,7 +191,12 @@ std::vector<peano4::grid::GridControlEvent> peano4::grid::postprocessMergedRefin
 ) {
   logTraceInWith1Argument("postprocessMergedRefinementBoxes(...)", events.size());
 
-  for (auto& event : events) {
+  // All decisions are taken on the merged boxes as they come in, i.e. before
+  // any of them is shrunk or expanded
+  const std::vector<GridControlEvent> mergedEvents = events;
+
+  for (int i = 0; i < static_cast<int>(events.size()); i++) {
+    GridControlEvent& event = events[i];
     if (event.getRefinementControl() != GridControlEvent::RefinementControl::Refine) {
       continue;
     }
@@ -209,9 +214,20 @@ std::vector<peano4::grid::GridControlEvent> peano4::grid::postprocessMergedRefin
       isSingleCell &= event.getWidth(d) < 1.5 * event.getTriggeringCellSize(d);
     }
 
+    // An isolated request is a single cell whose box touches no other
+    // refinement box, not even along an edge or in a corner
+    bool isIsolated = isSingleCell;
+    for (int j = 0; j < static_cast<int>(mergedEvents.size()) and isIsolated; j++) {
+      isIsolated &= j == i
+                    or mergedEvents[j].getRefinementControl() != GridControlEvent::RefinementControl::Refine
+                    or not internal::twoEventsOverlap(
+                      internal::enlargeForMerger(mergedEvents[i]), internal::enlargeForMerger(mergedEvents[j])
+                    );
+    }
+
     // Shrink by a positive margin, expand by a negative one
-    const double relativeMargin = (isSingleCell or touchesDomainBoundary) ? -0.5 * RelativeExpansion
-                                                                          : RelativeShrink;
+    const double relativeMargin = (isIsolated or touchesDomainBoundary) ? -0.5 * RelativeExpansion
+                                                                        : RelativeShrink;
     for (int d = 0; d < Dimensions; d++) {
       const double margin = relativeMargin * event.getTriggeringCellSize(d);
       event.setOffset(d, event.getOffset(d) + margin);
@@ -221,7 +237,7 @@ std::vector<peano4::grid::GridControlEvent> peano4::grid::postprocessMergedRefin
       "postprocessMergedRefinementBoxes(...)",
       (relativeMargin > 0.0 ? "shrunk" : "expanded")
         << " refinement box to " << event.toString() << " (touches boundary=" << touchesDomainBoundary
-        << ", single cell=" << isSingleCell << ")"
+        << ", isolated=" << isIsolated << ")"
     );
   }
 

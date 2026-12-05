@@ -141,17 +141,17 @@ peano4::grid::merge(...)  merge two adjacent events ((refinementControl=Refine,o
      * does not interfere. The refined cells have to be invariant under the
      * same rotations as the requests (one rotation in 2d, three in 3d).
      *
-     * As of 2026-12-05 the test fails: merge() fuses the boxes greedily along
-     * a fixed order of the axes, i.e. it decomposes a symmetric region into
-     * boxes which depend on its orientation. With a merge tolerance of 10%,
-     * the bounding boxes furthermore cover cells which have not asked for
-     * refinement. And postprocessMergedRefinementBoxes() expands a box if it
-     * is a single cell and shrinks it otherwise, i.e. its outcome depends on
-     * this decomposition, too. For the ball with radius^2=2 in 3d, which is
-     * the second AMR level of the single black hole benchmark
-     * (benchmarks/exagrype/single-black-hole/integration-study.py), the
-     * layers next to the centre are plus shapes, which merge() splits into
-     * one column and two single cells. Only the latter are expanded.
+     * As of 2026-12-05 the test still fails for larger balls (radius^2=10),
+     * in 2d and 3d. postprocessMergedRefinementBoxes() no longer depends on
+     * how merge() decomposes a region into boxes, as it expands isolated
+     * requests only. But merge() fuses two boxes if their bounding box
+     * covers at most 10% more than the boxes themselves (merge tolerance
+     * 0.1), and it does so greedily along a fixed order of the axes. The
+     * bounding boxes hence cover cells which have not asked for refinement,
+     * and which cells these are depends on the orientation of the region.
+     * With a merge tolerance of 0, the pattern of the single black hole
+     * benchmark (benchmarks/exagrype/single-black-hole/integration-study.py)
+     * is invariant on all levels.
      */
     void testRotationalSymmetryOfRefinementPattern();
   public:

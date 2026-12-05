@@ -194,7 +194,7 @@ namespace peano4 {
      *   event [label="event = unscaled box of the cell\n+ triggering cell size"];
      *   merge [label="peano4::grid::merge()\nfinds neighbours with copies enlarged by 10%,\nfuses the unscaled boxes,\nkeeps the maximum triggering cell size"];
      *   boundary [shape=diamond, label="merged box touches\ndomain boundary?"];
-     *   single [shape=diamond, label="box is one\nsingle cell?"];
+     *   single [shape=diamond, label="isolated request, i.e.\nsingle cell which touches\nno other box?"];
      *   shrink [label="shrink slightly"];
      *   expand [label="expand by 10%"];
      *   eval [label="Spacetree::evaluateGridControlEvents()"];
@@ -229,8 +229,9 @@ namespace peano4 {
      *
      * Consider three requests A, B and C, where A and B are adjacent. merge()
      * yields X and C, where X is the union of A and B. This routine then
-     * shrinks X, as it spans more than one cell, while C is a single cell and
-     * hence expanded:
+     * shrinks X, as it spans more than one cell, while C is an isolated
+     * request, i.e. a single cell which touches no other box, and hence
+     * expanded:
      *
      * @dot
      * digraph RefinementBoxExample {
@@ -242,7 +243,7 @@ namespace peano4 {
      *   Ce [label="C expanded by 10%:\noverlaps its neighbours"];
      *   A -> X; B -> X; C -> C2 [label="merge()"];
      *   X -> Xs [label="more than one cell"];
-     *   C2 -> Ce [label="single cell"];
+     *   C2 -> Ce [label="isolated request"];
      * }
      * @enddot
      *
@@ -304,8 +305,9 @@ namespace peano4 {
      * }
      * @enddot
      *
-     * A merged box which spans more than one cell hence shrinks, even if it
-     * is only one cell thick along some axes: Each face moves inwards
+     * Every box which is not an isolated request hence shrinks, even if it
+     * is only one cell thick along some axes, or if it is a single cell
+     * which touches another box: Each face moves inwards
      * by RelativeShrink times the triggering cell size. The box then lies
      * strictly inside the union of the cells which have asked for refinement,
      * and it no longer touches their neighbours. As the triggering cell size
@@ -317,17 +319,28 @@ namespace peano4 {
      * out of the box.
      *
      *
-     * ## Why single-cell boxes and boundary boxes are expanded
+     * ## Why isolated requests and boundary boxes are expanded
      *
-     * The 10% enlargement of the merger is applied for good only to the final
-     * boxes which consist of one single cell, i.e. to isolated requests which
-     * have not been merged with any other one. A box counts as a single cell
-     * if it is narrower than 1.5 times its triggering cell size along every
-     * axis, as boxes are unions of whole cells. We do not shrink these, but
-     * expand them: Each face moves outwards by RelativeExpansion/2 times the
-     * triggering cell size, i.e. the box grows by 10% with the default. The
-     * box then overlaps all neighbours of the cell, i.e. isolated requests
-     * keep the aggressive @f$ 5^d @f$ footprint from above.
+     * The 10% enlargement of the merger is applied for good only to isolated
+     * requests: final boxes which consist of one single cell and which do
+     * not touch any other refinement box, not even along an edge or in a
+     * corner (tested with the enlarged copies of the merger). A box counts as
+     * a single cell if it is narrower than 1.5 times its triggering cell size
+     * along every axis, as boxes are unions of whole cells. We do not shrink
+     * these, but expand them: Each face moves outwards by RelativeExpansion/2
+     * times the triggering cell size, i.e. the box grows by 10% with the
+     * default. The box then overlaps all neighbours of the cell, i.e.
+     * isolated requests keep the aggressive @f$ 5^d @f$ footprint from above.
+     *
+     * It is important that the decision does not depend on whether a box is a
+     * single cell only. merge() fuses greedily along a fixed order of the
+     * axes, i.e. it decomposes a region into boxes which depend on the
+     * region's orientation: a plus shape of five cells becomes one column and
+     * two single cells. If the single cells were expanded, the refinement
+     * pattern would change under a rotation by 90 degrees
+     * (tests::GridControlEventTest::testRotationalSymmetryOfRefinementPattern()).
+     * Whether a request is isolated, in contrast, is a property of the
+     * requests and not of their decomposition into boxes.
      *
      * The same holds for every box which overlaps with or touches the domain
      * boundary, whatever its size. We want the mesh always to refine
