@@ -125,7 +125,11 @@ class exahype2::RefinementControl {
     /**
      * @param tolerance How much should the code add around each
      *   grid control. By default we use one percent additional
-     *   tolerance.
+     *   tolerance. Keep it between 1% and 10%: The enlargement only
+     *   serves the merger of adjacent boxes, and
+     *   peano4::grid::postprocessMergedRefinementBoxes() relies on
+     *   this range when it shrinks the merged boxes into the cells
+     *   which have asked for refinement.
      */
     RefinementControl(double tolerance = 0.01);
     virtual ~RefinementControl();

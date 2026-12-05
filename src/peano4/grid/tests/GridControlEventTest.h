@@ -112,6 +112,17 @@ peano4::grid::merge(...)  merge two adjacent events ((refinementControl=Refine,o
      * filled this gap, and Peano coarsened cells which had not asked for it.
      */
     void testMergeDoesNotFillGaps();
+
+    /**
+     * postprocessMergedRefinementBoxes() has to pull a merged refinement box
+     * of padded cells back into these cells, so it does not overlap with
+     * their neighbours anymore, but it has to keep boxes that touch the
+     * domain boundary and erase events unaltered.
+     *
+     * The setup mirrors exahype2::RefinementControl: Two adjacent cells of
+     * width 1, each padded by 1%, are merged into one box and then shrunk.
+     */
+    void testPostprocessMergedRefinementBoxes();
   public:
     GridControlEventTest();
     virtual void run() override;

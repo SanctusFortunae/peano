@@ -182,6 +182,46 @@ std::vector<peano4::grid::GridControlEvent> peano4::grid::merge(
   return result;
 }
 
+std::vector<peano4::grid::GridControlEvent> peano4::grid::postprocessMergedRefinementBoxes(
+  std::vector<GridControlEvent>                events,
+  const tarch::la::Vector<Dimensions, double>& domainOffset,
+  const tarch::la::Vector<Dimensions, double>& domainWidth,
+  const double                                 RelativeShrink
+) {
+  logTraceInWith1Argument("postprocessMergedRefinementBoxes(...)", events.size());
+
+  for (auto& event : events) {
+    if (event.getRefinementControl() != GridControlEvent::RefinementControl::Refine) {
+      continue;
+    }
+
+    bool touchesDomainBoundary = false;
+    for (int d = 0; d < Dimensions; d++) {
+      touchesDomainBoundary |= tarch::la::smallerEquals(event.getOffset(d), domainOffset(d));
+      touchesDomainBoundary |= tarch::la::greaterEquals(
+        event.getOffset(d) + event.getWidth(d), domainOffset(d) + domainWidth(d)
+      );
+    }
+
+    if (touchesDomainBoundary) {
+      logDebug(
+        "postprocessMergedRefinementBoxes(...)", "keep " << event.toString() << " as it touches the domain boundary"
+      );
+      continue;
+    }
+
+    for (int d = 0; d < Dimensions; d++) {
+      const double shift = std::min(0.5 * RelativeShrink * 3.0 * event.getH(d), 0.25 * event.getWidth(d));
+      event.setOffset(d, event.getOffset(d) + shift);
+      event.setWidth(d, event.getWidth(d) - 2.0 * shift);
+    }
+    logDebug("postprocessMergedRefinementBoxes(...)", "shrunk refinement box to " << event.toString());
+  }
+
+  logTraceOutWith1Argument("postprocessMergedRefinementBoxes(...)", events.size());
+  return events;
+}
+
 void peano4::grid::internal::sort(
   std::list<peano4::grid::GridControlEvent>& events
 ) {

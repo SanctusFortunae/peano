@@ -178,6 +178,171 @@ namespace peano4 {
     std::vector<GridControlEvent> merge(std::vector<GridControlEvent> events, const double Tolerance = 0.1);
 
     /**
+     * Shrink the merged refinement boxes before the tree evaluates them
+     *
+     * This is the very last step of the event handling: It takes the
+     * outcome of merge() and is applied immediately before the spacetree
+     * evaluates the events (Spacetree::traverse() hands the result straight
+     * to Spacetree::evaluateGridControlEvents()). Nothing may merge, fuse,
+     * exchange or otherwise postprocess the events after this routine. Erase
+     * events pass through unaltered.
+     *
+     * @dot
+     * digraph RefinementBoxPipeline {
+     *   rankdir=TB; node [shape=box, fontsize=10]; edge [fontsize=9];
+     *   add [label="cell asks for refinement\n(e.g. exahype2::RefinementControl::addCommand())"];
+     *   pad [label="box = cell enlarged by 1-10%"];
+     *   merge [label="peano4::grid::merge()\nfuses overlapping boxes"];
+     *   check [shape=diamond, label="merged box touches\ndomain boundary?"];
+     *   keep [label="keep box as it is\n(refine aggressively)"];
+     *   shrink [label="shrink box into the\ncells which asked"];
+     *   eval [label="Spacetree::evaluateGridControlEvents()"];
+     *   add -> pad -> merge;
+     *   merge -> check [label="  postprocessMergedRefinementBoxes()\n  (very last step)"];
+     *   check -> keep [label="yes"];
+     *   check -> shrink [label="no"];
+     *   keep -> eval; shrink -> eval;
+     * }
+     * @enddot
+     *
+     *
+     * ## Why the boxes are first enlarged
+     *
+     * Codes which issue refinement events, such as
+     * exahype2::RefinementControl::addCommand(), make every box of a cell
+     * that wants to be refined slightly bigger than the cell itself, by a
+     * relative tolerance of 1-10% of the cell width. Without this
+     * enlargement, two boxes of adjacent cells would only touch up to
+     * floating point accuracy, and merge() would not be able to fuse them
+     * into one large box. The enlargement hence is required to keep the
+     * number of events small, and it makes the merger robust against
+     * rounding. It is also the tolerance that merge() relies on.
+     *
+     *
+     * ## Why the merged boxes have to be shrunk again
+     *
+     * Spacetree::evaluateGridControlEvents() refines any cell that overlaps a
+     * refinement box (peano4::grid::overlaps(), which works with closed
+     * intervals, i.e. touching is enough), and it refines such a cell by
+     * marking all of its @f$ 2^d @f$ vertices. As a cell is refined as soon as
+     * one of its vertices is refined (isSpacetreeNodeRefined()), this vertex
+     * rule alone refines a @f$ 3^d @f$ patch of cells per cell which has asked
+     * for refinement. That is inherent to Peano's vertex-based refinement.
+     *
+     * An enlarged box however overlaps all @f$ 3^d-1 @f$ neighbours of the
+     * cell that has asked for refinement, too. These neighbours then mark
+     * their vertices as well, and the vertex rule turns them into a
+     * @f$ 5^d @f$ patch: Each cell which asks for refinement grows by two
+     * cells in each direction instead of one. With multiple AMR levels on
+     * top of each other, the mesh explodes. For the Finite Volume version of
+     * the single black hole benchmark (benchmarks/exagrype/single-black-hole)
+     * as configured by its integration-study.py with two AMR levels, Peano
+     * reported 12,689 fine grid cells. A model of the two rules
+     * reproduces this number exactly. Without the enlargement-induced
+     * growth, i.e. with the vertex rule only, the model yields 4,473 cells,
+     * and the cells which ask for refinement alone span 1,249 cells.
+     *
+     * The sketch shows the footprint of a single cell X which asks for
+     * refinement in 2d, with and without the shrink:
+     *
+     * @dot
+     * digraph RefinementFootprint {
+     *   node [shape=plaintext, fontsize=10];
+     *   before [label=<<TABLE BORDER="0" CELLSPACING="2">
+     *     <TR><TD>without shrink: 5x5 cells refined</TD></TR>
+     *     <TR><TD><TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0">
+     *       <TR><TD WIDTH="24" HEIGHT="24" BGCOLOR="lightblue"></TD><TD WIDTH="24" BGCOLOR="lightblue"></TD><TD WIDTH="24" BGCOLOR="lightblue"></TD><TD WIDTH="24" BGCOLOR="lightblue"></TD><TD WIDTH="24" BGCOLOR="lightblue"></TD></TR>
+     *       <TR><TD HEIGHT="24" BGCOLOR="lightblue"></TD><TD BGCOLOR="orange">b</TD><TD BGCOLOR="orange">b</TD><TD BGCOLOR="orange">b</TD><TD BGCOLOR="lightblue"></TD></TR>
+     *       <TR><TD HEIGHT="24" BGCOLOR="lightblue"></TD><TD BGCOLOR="orange">b</TD><TD BGCOLOR="red">X</TD><TD BGCOLOR="orange">b</TD><TD BGCOLOR="lightblue"></TD></TR>
+     *       <TR><TD HEIGHT="24" BGCOLOR="lightblue"></TD><TD BGCOLOR="orange">b</TD><TD BGCOLOR="orange">b</TD><TD BGCOLOR="orange">b</TD><TD BGCOLOR="lightblue"></TD></TR>
+     *       <TR><TD HEIGHT="24" BGCOLOR="lightblue"></TD><TD BGCOLOR="lightblue"></TD><TD BGCOLOR="lightblue"></TD><TD BGCOLOR="lightblue"></TD><TD BGCOLOR="lightblue"></TD></TR>
+     *     </TABLE></TD></TR></TABLE>>];
+     *   after [label=<<TABLE BORDER="0" CELLSPACING="2">
+     *     <TR><TD>with shrink: 3x3 cells refined</TD></TR>
+     *     <TR><TD><TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0">
+     *       <TR><TD WIDTH="24" HEIGHT="24"></TD><TD WIDTH="24"></TD><TD WIDTH="24"></TD><TD WIDTH="24"></TD><TD WIDTH="24"></TD></TR>
+     *       <TR><TD HEIGHT="24"></TD><TD BGCOLOR="lightblue"></TD><TD BGCOLOR="lightblue"></TD><TD BGCOLOR="lightblue"></TD><TD></TD></TR>
+     *       <TR><TD HEIGHT="24"></TD><TD BGCOLOR="lightblue"></TD><TD BGCOLOR="red">X</TD><TD BGCOLOR="lightblue"></TD><TD></TD></TR>
+     *       <TR><TD HEIGHT="24"></TD><TD BGCOLOR="lightblue"></TD><TD BGCOLOR="lightblue"></TD><TD BGCOLOR="lightblue"></TD><TD></TD></TR>
+     *       <TR><TD HEIGHT="24"></TD><TD></TD><TD></TD><TD></TD><TD></TD></TR>
+     *     </TABLE></TD></TR></TABLE>>];
+     *   legend [label=<<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="4">
+     *     <TR><TD BGCOLOR="red">X</TD><TD ALIGN="LEFT">cell which asks for refinement</TD></TR>
+     *     <TR><TD BGCOLOR="orange">b</TD><TD ALIGN="LEFT">neighbour which overlaps the enlarged box</TD></TR>
+     *     <TR><TD BGCOLOR="lightblue"></TD><TD ALIGN="LEFT">refined as one of its vertices is refined</TD></TR>
+     *   </TABLE>>];
+     *   {rank=same; before; after; legend;}
+     * }
+     * @enddot
+     *
+     * We therefore shrink every merged box such that it lies strictly
+     * within the cells which have asked for refinement, and it does not
+     * overlap with the neighbours anymore. The enlargement then only serves
+     * its purpose of merging, but it does not alter the mesh.
+     *
+     *
+     * ## Why this has to be the very last step
+     *
+     * The shrink has to happen after the merger. If we shrank the boxes
+     * before merge() or if anybody merged the result again, the
+     * shrunk boxes of adjacent cells would not overlap or touch anymore, and
+     * the merger would degenerate, i.e. we would end up with one event per
+     * cell and the mesh would get holes along the cell faces. Furthermore,
+     * the routine is not idempotent: Every further invocation would shrink
+     * the boxes further. Therefore, the routine is to be applied exactly once
+     * to the outcome of merge() and the outcome is then to be used only by
+     * the spacetree's own evaluation. It must never be fed back into
+     * the observers or into the events that are exchanged between trees or
+     * ranks.
+     *
+     *
+     * ## How much we shrink
+     *
+     * A refinement event of a cell of width @f$ h @f$ carries the target
+     * mesh size @f$ H \approx h/3 @f$, i.e. the box belongs to a cell of
+     * width @f$ \approx 3H @f$. exahype2::RefinementControl for example
+     * enlarges the cell by a relative tolerance @f$ \epsilon @f$, i.e. the box
+     * has the width @f$ (1+\epsilon)h @f$ and @f$ H=(1+\epsilon)h/3 @f$.
+     * Each face of the box moves inwards by @f$ \frac{1}{2} \cdot
+     * \mathrm{RelativeShrink} \cdot 3H @f$. With the default RelativeShrink of
+     * 0.1, a box of a single cell with the default enlargement of 1% shrinks
+     * to roughly 0.9 times the "real" box, i.e. the cell. With an enlargement
+     * of 10%, it shrinks to 0.99 times the real box. For any enlargement
+     * between 1% and 10%, the box hence lies within the cells which have
+     * asked for refinement. The shrink is defined relative to the cell size
+     * rather than to the box, as a merged box can span many cells and a
+     * relative shrink of the whole box would cut off whole cells along its
+     * boundary. A face never moves by more than a quarter of the box width,
+     * so boxes which are small relative to their mesh size (e.g. hand-crafted
+     * events) do not vanish.
+     *
+     *
+     * ## Exception: the domain boundary
+     *
+     * If a merged refinement box overlaps with or touches the domain
+     * boundary, we do not shrink it at all. We want the mesh always to refine
+     * aggressively along the domain boundary, as that is where the boundary
+     * conditions act and where under-resolution harms most. Without the
+     * exception, the shrunk box could furthermore pull away from the
+     * boundary, and the cells along the boundary would not be refined.
+     *
+     * @param events Outcome of merge(). The routine takes a copy.
+     * @param domainOffset Offset of the global computational domain, i.e. not of
+     *   the tree's local subdomain.
+     * @param domainWidth Width of the global computational domain.
+     * @param RelativeShrink Total amount by which a box shrinks along each
+     *   axis, relative to the width @f$ 3H @f$ of the cell to which its event
+     *   belongs.
+     * @return Shrunk refinement events plus the unaltered erase events.
+     */
+    std::vector<GridControlEvent> postprocessMergedRefinementBoxes(
+      std::vector<GridControlEvent>                events,
+      const tarch::la::Vector<Dimensions, double>& domainOffset,
+      const tarch::la::Vector<Dimensions, double>& domainWidth,
+      const double                                 RelativeShrink = 0.1
+    );
+
+    /**
      * Factory mechanism
      *
      * We expect the calling code to tell us about the adjacent ranks of a

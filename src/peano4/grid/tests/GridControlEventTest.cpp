@@ -233,12 +233,79 @@ void peano4::grid::tests::GridControlEventTest::testMergeDoesNotFillGaps() {
 #endif
 }
 
+void peano4::grid::tests::GridControlEventTest::testPostprocessMergedRefinementBoxes() {
+  const double                                Padding = 0.01;
+  const tarch::la::Vector<Dimensions, double> domainOffset(-3.0);
+  const tarch::la::Vector<Dimensions, double> domainWidth(9.0);
+  const tarch::la::Vector<Dimensions, double> H((1.0 + Padding) / 3.0);
+
+  // Cells [0,1]^d and [1,2]x[0,1]^(d-1), padded as by RefinementControl
+  std::vector<GridControlEvent> events;
+  for (int i = 0; i < 2; i++) {
+    tarch::la::Vector<Dimensions, double> offset(-Padding / 2.0);
+    offset(0) += i;
+    events.push_back(GridControlEvent(
+      GridControlEvent::RefinementControl::Refine, offset, tarch::la::Vector<Dimensions, double>(1.0 + Padding), H
+    ));
+  }
+  // Erase event far away, and refinement event that touches the boundary
+  events.push_back(GridControlEvent(
+    GridControlEvent::RefinementControl::Erase,
+    tarch::la::Vector<Dimensions, double>(3.0),
+    tarch::la::Vector<Dimensions, double>(1.0),
+    H
+  ));
+  events.push_back(GridControlEvent(
+    GridControlEvent::RefinementControl::Refine,
+    tarch::la::Vector<Dimensions, double>(-3.0 - Padding / 2.0),
+    tarch::la::Vector<Dimensions, double>(1.0 + Padding),
+    H
+  ));
+
+  const std::vector<GridControlEvent> merged      = peano4::grid::merge(events, 0.1);
+  const std::vector<GridControlEvent> postprocessed = peano4::grid::postprocessMergedRefinementBoxes(
+    merged, domainOffset, domainWidth
+  );
+  validateEqualsWithParams1(merged.size(), 3, peano4::grid::toString(merged));
+  validateEqualsWithParams1(postprocessed.size(), 3, peano4::grid::toString(postprocessed));
+
+  int numberOfInteriorRefineEvents = 0;
+  for (int i = 0; i < 3; i++) {
+    const GridControlEvent& before = merged[i];
+    const GridControlEvent& after  = postprocessed[i];
+    const bool interiorRefine = before.getRefinementControl() == GridControlEvent::RefinementControl::Refine
+                                and tarch::la::greater(before.getOffset(0), -2.0);
+    if (interiorRefine) {
+      numberOfInteriorRefineEvents++;
+      // Merged box spans [0,2]x[0,1]^(d-1) plus padding, and the shrunk box
+      // lies strictly inside, i.e. it does not overlap the neighbours
+      for (int d = 0; d < Dimensions; d++) {
+        validateWithParams1(tarch::la::greater(after.getOffset(d), 0.0), after.toString());
+        validateWithParams1(
+          tarch::la::smaller(after.getOffset(d) + after.getWidth(d), d == 0 ? 2.0 : 1.0), after.toString()
+        );
+      }
+      // Shrunk to roughly 0.9 of the real box along the short axes
+      validateNumericalEqualsWithParams1(after.getWidth(1), (1.0 + Padding) * 0.9, after.toString());
+    } else {
+      validateWithParams2(
+        tarch::la::equals(before.getOffset(), after.getOffset()), before.toString(), after.toString()
+      );
+      validateWithParams2(
+        tarch::la::equals(before.getWidth(), after.getWidth()), before.toString(), after.toString()
+      );
+    }
+  }
+  validateEquals(numberOfInteriorRefineEvents, 1);
+}
+
 void peano4::grid::tests::GridControlEventTest::run() {
   testMethod(testMerge1);
   testMethod(testMerge2);
   testMethod(testMerge3);
   testMethod(testSortWithinMerge);
   testMethod(testMergeDoesNotFillGaps);
+  testMethod(testPostprocessMergedRefinementBoxes);
 }
 
 #ifdef UseTestSpecificCompilerSettings
