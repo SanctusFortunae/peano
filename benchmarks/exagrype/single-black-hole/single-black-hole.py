@@ -70,14 +70,14 @@ import peano4.api.taskgraph.compiler.Compilers
 import exahype2.api
 import exagrype.api
 import toolbox.loadbalancing.api.input.RegularGridGenerator as RegularGridGenerator
+import toolbox.loadbalancing.api.input.GridPatchFileReader as GridPatchFileReader
 import toolbox.loadbalancing.api.strategies.SplitTrees as SplitTrees
 import toolbox.loadbalancing.api.strategies.Decomposition as Decomposition
 import toolbox.loadbalancing.api.output.Hardcoded as Hardcoded
 
 
 EnforceModes = {
-    mode.name.lower(): mode
-    for mode in exagrype.api.FOCCZ4Solver.EnforceCCZ4Constraint
+    mode.name.lower(): mode for mode in exagrype.api.FOCCZ4Solver.EnforceCCZ4Constraint
 }
 
 ## What a build variant fixes: the compile mode and the default setup size
@@ -115,9 +115,7 @@ SplitModes = {
     "inferred": None,
 }
 
-Verbosities = {
-    mode.name.lower(): mode for mode in peano4.api.LoggerVerbosity
-}
+Verbosities = {mode.name.lower(): mode for mode in peano4.api.LoggerVerbosity}
 
 
 def parse_arguments():
@@ -250,6 +248,17 @@ def parse_arguments():
         help="hardcoded: decomposition of the regular mesh, computed offline. none: a single tree. spread-out and spread-out-once-grid-stagnates: SpreadOut and SpreadOutOnceGridStagnates decide at runtime.",
     )
     balancing.add_argument(
+        "--mesh-file",
+        default=None,
+        help="Index file of a mesh snapshot (the mesh-*.peano-patch-file which --plot-mesh writes into the subdirectory meshes). The hardcoded load balancing decomposes this mesh instead of the regular one. The mesh has to be the one which the run constructs, i.e. use the same --domain-size, --volume-size, --patch-size and --amr-levels.",
+    )
+    balancing.add_argument(
+        "--mesh-snapshot",
+        type=int,
+        default=GridPatchFileReader.LAST_SNAPSHOT,
+        help="Snapshot of --mesh-file to use if the file holds several. Counted from 0, negative numbers count from the end (the default picks the last one).",
+    )
+    balancing.add_argument(
         "--decomposition",
         choices=["equidistant", "quantised"],
         default="equidistant",
@@ -281,9 +290,7 @@ def parse_arguments():
         default="production",
         help="Build variant: compile mode and default size of the setup.",
     )
-    build.add_argument(
-        "--verbosity", choices=list(Verbosities), default="text"
-    )
+    build.add_argument("--verbosity", choices=list(Verbosities), default="text")
     build.add_argument(
         "--output-directory",
         default=".",
@@ -319,10 +326,16 @@ def parse_arguments():
         parser.error("--ko-quantities requires --ko-sigma > 0")
     if arguments.amr_levels < 0:
         parser.error("--amr-levels must not be negative")
-    if arguments.amr_levels > 0 and arguments.scheme == "fd4" and arguments.ko_sigma > 0.0:
+    if (
+        arguments.amr_levels > 0
+        and arguments.scheme == "fd4"
+        and arguments.ko_sigma > 0.0
+    ):
         parser.error("--amr-levels with --scheme fd4 does not support --ko-sigma yet")
     if arguments.load_balancing == "hardcoded" and arguments.trees < 2:
         parser.error("--trees has to be at least 2 for the hardcoded load balancing")
+    if arguments.mesh_file is not None and arguments.load_balancing != "hardcoded":
+        parser.error("--mesh-file requires --load-balancing hardcoded")
     if arguments.checkpoint_interval < 0.0 or arguments.plot_interval < 0.0:
         parser.error("--checkpoint-interval and --plot-interval must not be negative")
     return arguments
@@ -447,6 +460,21 @@ def regular_mesh_levels(arguments):
     return levels
 
 
+def read_mesh_file(arguments):
+    """! Tree of the snapshot --mesh-file, checked against the domain of the run
+
+    The files hold six digits only. The domain of the run is passed on, as the
+    load balancing derives the mesh widths of its splits from it.
+    """
+    return GridPatchFileReader.GridPatchIndexFileReader(
+        index_file=arguments.mesh_file,
+        snapshot=arguments.mesh_snapshot,
+        dimensions=3,
+        domain_offset=[-arguments.domain_size / 2.0] * 3,
+        domain_size=[arguments.domain_size] * 3,
+    )
+
+
 def create_load_balancing(arguments):
     """! Name and constructor arguments of the load balancing strategy
 
@@ -456,6 +484,10 @@ def create_load_balancing(arguments):
     along the space-filling curve, and all trees live on rank 0. AMR levels
     do not enter, as the splits fire once the mesh has reached the regular
     mesh and are bottom-up.
+
+    With --mesh-file, the splits are computed on the mesh of this snapshot
+    instead, i.e. the AMR levels do enter. The mesh has to be the one which
+    the run constructs: its domain has to match the one of the run.
     """
     if arguments.load_balancing in RuntimeLoadBalancings:
         return (
@@ -463,9 +495,15 @@ def create_load_balancing(arguments):
             "new ::exahype2::LoadBalancingConfiguration()",
         )
 
-    tree = RegularGridGenerator.RegularGridGenerator(
-        max_level=regular_mesh_levels(arguments), dimensions=3
-    )
+    if arguments.mesh_file is not None:
+        tree = read_mesh_file(arguments)
+    else:
+        tree = RegularGridGenerator.RegularGridGenerator(
+            max_level=regular_mesh_levels(arguments),
+            dimensions=3,
+            domain_offset=[-arguments.domain_size / 2.0] * 3,
+            domain_size=[arguments.domain_size] * 3,
+        )
     if arguments.decomposition == "quantised":
         decomposition = Decomposition.quantised_splitting(
             peano_tree=tree, number_of_subtrees=arguments.trees, dimension=3

@@ -206,6 +206,13 @@ def _validate_round_robin(subtrees, destination_ranks, number_of_ranks=None):
             )
 
 
+def _short_mode_label(modes_label: str) -> str:
+    """! Readable mode for a headline: the C++ enumerator, or 'mixed' for a list of modes """
+    if modes_label.startswith("{"):
+        return "mixed"
+    return modes_label.split("::")[-1]
+
+
 def _visualise_if_requested(peano_tree: "Tree", modes_label: str, file_name: str | None):
     """!
     Draw the decomposition if the Peano logger is in visualisation mode
@@ -234,7 +241,7 @@ def _visualise_if_requested(peano_tree: "Tree", modes_label: str, file_name: str
     plot_decomposition(
         peano_tree,
         file_name,
-        title=f"{peano_tree._name}, split mode {modes_label}",
+        title=f"{peano_tree._name}, split mode {_short_mode_label(modes_label)}",
         show=True,
     )
     logger.log("Wrote the decomposition into " + file_name)
