@@ -363,6 +363,21 @@ private:
    */
   bool isNextSplitUnservableOnStationaryMesh() const;
 
+  /**
+   * Is the mesh stationary, but still coarser than the next split wants it
+   *
+   * The plan of an offline decomposition may be computed for a mesh which is
+   * finer than the regular mesh, e.g. with AMR levels around a black hole.
+   * The setup then builds the regular mesh first and refines it in a later
+   * step. The regular mesh is stationary at some point, though the split has
+   * to wait (Split::isMeshReady()). This is no reason to repeat the sweeps of
+   * the regular mesh: they would never terminate, as nothing
+   * refines the mesh there. The strategy hence reports that it has stagnated, and
+   * the later setup step, which repeats until the mesh is stationary and no split
+   * has happened recently, hands out the split once it has refined the mesh.
+   */
+  bool isNextSplitWaitingForFinerMesh() const;
+
   struct Split {
     int                            splittingTree;
     int                            numberOfCells;

@@ -324,9 +324,21 @@ bool toolbox::loadbalancing::strategies::Hardcoded::
 }
 
 
+bool toolbox::loadbalancing::strategies::Hardcoded::
+  isNextSplitWaitingForFinerMesh() const {
+  return not _splits.empty()
+         and _hasKeptAndValidatedLocalSplits
+         and peano4::grid::isGridStationary(
+           peano4::parallel::SpacetreeSet::getInstance().getGridStatistics()
+         )
+         and not _splits.front().isMeshReady();
+}
+
+
 bool toolbox::loadbalancing::strategies::Hardcoded::hasStagnated() const {
   return AbstractLoadBalancing::hasStagnated()
-         or isNextSplitUnservableOnStationaryMesh();
+         or isNextSplitUnservableOnStationaryMesh()
+         or isNextSplitWaitingForFinerMesh();
 }
 
 
