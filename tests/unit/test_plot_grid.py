@@ -75,3 +75,26 @@ def test_grid_plotter_next_to_solution_plotter_and_checkpoint(tmp_path):
     ]
     with pytest.raises(ValueError):
         solver.add_plotter(exahype2.api.PlotGrid(solver))
+
+
+def test_grid_plotter_runs_at_its_own_interval_next_to_frequent_plotters(tmp_path):
+    solver = _solver()
+    solver.add_plotter(exahype2.api.fv.PlotAsVTKFile(solver, time_in_between_plots=0.1))
+    solver.add_plotter(
+        exahype2.api.PlotGrid(
+            solver, first_plot_time_stamp=2.0, time_in_between_plots=1.0
+        )
+    )
+    _generate(solver, tmp_path)
+    solver._add_wants_to_plot_to_solver()
+    assert (
+        "double _nextPlotAsVTKFileTimeStamp = 0.0;"
+        in solver._abstract_solver_attributes
+    )
+    assert "double _nextPlotGridTimeStamp = 2.0;" in solver._abstract_solver_attributes
+    finish = [
+        generator("probe::AbstractProbe")
+        for declaration, generator in solver._abstract_solver_methods
+        if declaration == "void finishPlotGrid();"
+    ]
+    assert len(finish) == 1 and "_nextPlotGridTimeStamp += 1.0;" in finish[0]
