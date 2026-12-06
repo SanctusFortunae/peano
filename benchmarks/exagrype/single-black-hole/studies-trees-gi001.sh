@@ -21,6 +21,7 @@
 #                 src/libTarch.a. Required.
 #   WORK          Study directory [current directory]
 #   THREADS       OpenMP threads of every run [all CPUs of the node, 224]
+#   CPUS          Cores the runs are pinned to with taskset, e.g. 0-111 [none]
 #   END_TIME      Simulated time. It decides the number of time steps, which the
 #                 script reports in the CSV (sweeps). [see below]
 #   DOMAIN_SIZE   [172, the profile variant; the integration study uses 172/3]
@@ -75,7 +76,15 @@ module load intel_comp/2025.3.0
 module load compiler-rt tbb umf compiler mpi
 module load gsl/2.8
 
-THREADS=${THREADS:-$(nproc)}
+## CPUS pins the runs (not the builds) to these cores, e.g. 0-111, so that
+## another job can use the rest of the node undisturbed. THREADS then defaults
+## to the number of these cores.
+PIN=""
+if [ -n "$CPUS" ]; then
+  PIN="taskset -c $CPUS"
+  CPU_COUNT=$(taskset -c "$CPUS" nproc)
+fi
+THREADS=${THREADS:-${CPU_COUNT:-$(nproc)}}
 export OMP_NUM_THREADS=$THREADS
 export PYTHONPATH=$PEANO_SRC/src
 export PYTHONUNBUFFERED=1
@@ -118,7 +127,7 @@ for N in "${TREES[@]}"; do
   fi
   echo "=== $(date +%T) run $SCHEME amr-$AMR trees-$N with $THREADS threads"
   start=$(date +%s.%N)
-  (cd "$DIR" && timeout "$RUN_TIMEOUT" ./single-black-hole 2>&1 | { head -c 200M >run.log.tmp; cat >/dev/null; }; exit "${PIPESTATUS[0]}")
+  (cd "$DIR" && timeout "$RUN_TIMEOUT" $PIN ./single-black-hole 2>&1 | { head -c 200M >run.log.tmp; cat >/dev/null; }; exit "${PIPESTATUS[0]}")
   status=$?
   wall=$(python3 -c "print(round($(date +%s.%N) - $start, 2))")
   mv "$DIR/run.log.tmp" "$DIR/run.log"
