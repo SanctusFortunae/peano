@@ -27,14 +27,19 @@
 #   AMR_RADIUS    [2.0, as the integration study]
 #   RUN_TIMEOUT   Seconds after which a run is stopped [1800]
 #
-# Default END_TIME is ten times a guess of the time step size, which is some
-# 0.09 on the regular mesh (integration-study.py) and shrinks by 3 per AMR
-# level: 0.9 for amr 0, 0.033 for amr 3. These are guesses: Check the "sweeps"
-# column of the first row and adapt END_TIME if it is far from 10.
+# Default END_TIME is 9.5 time steps of the size 0.159, which FV yields on the
+# regular mesh (measured on gi001, 6 Dec: end time 0.9 gave 7 sweeps), and which
+# shrinks by 3 per AMR level (a guess for AMR levels: check the "sweeps" column
+# of the first row and adapt END_TIME if it is far from 10).
+#
+# The hardcoded load balancing splits while the code time steps. The first
+# sweeps are hence far more expensive than the last ones. The CSV therefore
+# holds the times of all sweeps, their sum, the best one, and the last one.
 #
 # Builds are reused: a directory with the executable is not rebuilt, a
 # directory with run.log is not run again.
 
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 SCHEME=$1
 AMR=$2
 shift 2
@@ -58,7 +63,7 @@ case "$SCHEME" in
   *) echo "unknown scheme $SCHEME" >&2; exit 1 ;;
 esac
 if [ -z "$END_TIME" ]; then
-  END_TIME=$(python3 -c "print(10 * 0.09 / 3**$AMR)")
+  END_TIME=$(python3 -c "print(9.5 * 0.159 / 3**$AMR)")
 fi
 DOMAIN_SIZE=${DOMAIN_SIZE:-172.0}
 AMR_RADIUS=${AMR_RADIUS:-2.0}
@@ -79,7 +84,7 @@ which icpx python3 || exit 1
 mkdir -p "$WORK"
 CSV=$WORK/results.csv
 if [ ! -f "$CSV" ]; then
-  echo "scheme,amr,trees,threads,end_time,sweeps,step_total_s,step_avg_s,local_cells,virtual_cells,max_local_cells,run_wall_s,exit_code,date" >"$CSV"
+  echo "scheme,amr,trees,threads,end_time,sweeps,setup_s,step_total_s,step_min_s,step_last_s,final_trees,final_max_local,final_virtual,run_wall_s,exit_code,date,step_times_s" >"$CSV"
 fi
 
 for N in "${TREES[@]}"; do
@@ -117,21 +122,7 @@ for N in "${TREES[@]}"; do
   status=$?
   wall=$(python3 -c "print(round($(date +%s.%N) - $start, 2))")
   mv "$DIR/run.log.tmp" "$DIR/run.log"
-  python3 -I - "$DIR/run.log" "$SCHEME,$AMR,$N,$THREADS,$END_TIME" "$wall" "$status" >>"$CSV" <<'EOF'
-import re, sys, time
-text = open(sys.argv[1]).read()
-stats = re.findall(r"dumpStatistics\(\)\s+info\s+(\d+) tree\(s\): (.*) total=(\d+)/(\d+)", text)
-step = re.search(r"TimeStep: ([0-9.e+-]+)s\s+\(avg=([0-9.e+-]+),#measurements=(\d+)", text)
-if stats and step:
-    trees, per_tree, local, virtual = stats[-1]
-    max_local = max(int(x) for x in re.findall(r"#\d+:(\d+)/", per_tree))
-    sweeps = int(step.group(3))
-    total = float(step.group(1)) * sweeps
-    row = [sweeps, total, step.group(2), local, virtual, max_local]
-else:
-    row = [""] * 6
-print(",".join([sys.argv[2]] + [str(x) for x in row] + [sys.argv[3], sys.argv[4], time.strftime("%F-%T")]))
-EOF
+  python3 -I "$HERE/studies-trees-gi001-row.py" "$DIR/run.log" "$SCHEME,$AMR,$N,$THREADS,$END_TIME" "$wall" "$status" >>"$CSV"
   tail -n 1 "$CSV"
 done
 echo "=== done, results in $CSV"
