@@ -226,6 +226,11 @@ def parse_arguments():
         help="Time stamp of the first checkpoint and of the first snapshot.",
     )
     time.add_argument(
+        "--plot-mesh",
+        action="store_true",
+        help="Write one snapshot of the spacetree only (exahype2.api.PlotGrid, no solution data) at --first-checkpoint into the subdirectory meshes of the output directory.",
+    )
+    time.add_argument(
         "--plot-along-x-axis",
         action="store_true",
         help="Restrict the visualisation snapshots to the patches along the x-axis, i.e. through the puncture.",
@@ -378,6 +383,17 @@ def create_numerical_scheme(solver, arguments):
                 first_plot_time_stamp=arguments.first_checkpoint,
                 time_in_between_plots=arguments.checkpoint_interval,
                 output_path=arguments.output_directory,
+            )
+        )
+    if arguments.plot_mesh:
+        # The mesh is static, i.e. one snapshot suffices: the next one is
+        # scheduled beyond any end time.
+        solver.add_plotter(
+            exahype2.api.PlotGrid(
+                solver,
+                first_plot_time_stamp=arguments.first_checkpoint,
+                time_in_between_plots=1.0e9,
+                output_path=os.path.join(arguments.output_directory, "meshes"),
             )
         )
     if arguments.plot_interval > 0.0:
