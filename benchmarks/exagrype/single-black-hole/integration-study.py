@@ -23,11 +23,11 @@ simulated time.
 There is no exact solution. A run hence has to
 
 - build, run, and reach the end time without a time step size which is not finite,
-- use the expected trees (one without load balancing, more than one with it),
+- use the expected trees (more than one with load balancing, one without it),
 - yield the finest volume size which its number of AMR levels stands for, and
 - reproduce the reference of its scheme and number of AMR levels, i.e. the first
-  successful run of the study, which is sequential without load balancing if
-  nothing is restricted.
+  successful run of the study, which is sequential with the load balancing
+  spread-out if nothing is restricted.
 
 The study compares the last snapshot, which is restricted to the patches along the
 x-axis, i.e. through the puncture: The meshes, the time stamps and all unknowns
@@ -39,8 +39,11 @@ failure: The study skips its remaining AMR levels, and it does not run it with t
 load balancings that follow. All other sets continue. The study ends with a table
 of the verdicts of all sets.
 
-All of this is done first with a single tree (none), and then again with the load
-balancing toolbox::loadbalancing::strategies::SpreadOut (spread-out).
+All of this is done with the load balancing
+toolbox::loadbalancing::strategies::SpreadOut (spread-out) only. Unlike the other
+studies, this one never runs with a single tree (none), i.e. without load
+balancing, by default. Pass --load-balancing none spread-out to add these runs
+first.
 
 The runs live in
 <work directory>/<load balancing>/<compiler>/<scheme>/amr-<levels>. Finished
@@ -76,7 +79,9 @@ Schemes = {
 }
 
 Compilers = list(peano4.api.taskgraph.compiler.Compilers.COMPILERS)
-LoadBalancings = ["none", "spread-out"]
+## Unlike the other studies, this one never runs without load balancing (none)
+## unless it is asked to with --load-balancing
+LoadBalancings = ["spread-out"]
 AMRLevels = [0, 1, 2, 3]
 
 Variant = "profile"

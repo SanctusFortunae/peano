@@ -215,9 +215,10 @@ reference run are documented in the page on top of `gauge-wave.py`.
 ## Single black hole
 
 `benchmarks/exagrype/single-black-hole/integration-study.py` generates, builds and runs the
-single black hole with `fv` and `rk4fd4` (no other schemes), all task graph compilers and both
-load balancings, on the regular mesh (AMR 0) and with 1, 2 and 3 AMR levels on top of it,
-i.e. 160 runs. It starts from the build variant `profile` (statistics build, maximum volume size
+single black hole with `fv` and `rk4fd4` (no other schemes), all task graph compilers and the
+load balancing `spread-out` only (unlike the other studies, it never runs without load balancing
+by default; `--load-balancing none spread-out` adds the one-tree runs), on the regular mesh
+(AMR 0) and with 1, 2 and 3 AMR levels on top of it, i.e. 80 runs. It starts from the build variant `profile` (statistics build, maximum volume size
 1.2), but with a third of its domain (57.33, i.e. the same volume size 1.06 on the regular mesh)
 and a refinement radius of 2, so the runs fit into a workstation. The mesh holds 729 cells with
 AMR 0. Counting only the cells which the refinement criterion marks would predict 755, 1249 and
@@ -231,20 +232,21 @@ There is no exact solution. A run fails if it does not build or run, if a time s
 finite, if it uses the wrong number of trees, if its last snapshot is older than the end time,
 if the finest volume size is not the one of its AMR levels, or if its last snapshot differs
 from the reference by more than `--tolerance` (default 1e-8). The reference of a scheme and AMR
-level is the first successful run, i.e. `sequential` with one tree if nothing is restricted. The
+level is the first successful run, i.e. `sequential` with `spread-out` if nothing is restricted. The
 snapshots hold the patches along the x-axis only. The study does not check whether AMR improves
 the solution, and the convergence safety guard does not apply to it. A set is one compiler with
 one scheme.
 
-As of 2026-11-29, the study has been configured only: all 160 setups generate, but the
-simulations have never been run. The end time (0.3), the tolerance, the memory footprint and the
+As of 2026-11-29, the study has been configured only: all 80 setups with `spread-out` generate, but
+the simulations have never been run. The end time (0.3), the tolerance, the memory footprint and the
 runtimes are untested.
 
 If it fails:
 
 - "finest volume size ... instead of ..." with `rk4fd4`: it starts on the regular mesh and
   refines while it time steps, i.e. the end time might be too short.
-- Only the runs with `spread-out` differ from the reference: the domain decomposition, or the
+- Only the runs with `spread-out` differ from the reference (only possible if the one-tree runs
+  were added with `--load-balancing none spread-out`): the domain decomposition, or the
   time step in which the mesh is refined, differs. Compare the logs.
 - All compilers but `sequential` differ: check the `sequential` run, as it is the reference.
 
