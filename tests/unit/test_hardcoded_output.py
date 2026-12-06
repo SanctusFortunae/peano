@@ -76,7 +76,8 @@ def test_single_marker_holds_for_all_splits():
     assert mode == "peano4::SplitInstruction::Mode::BottomUp"
     assert (
         configuration
-        == "{{0, 0, 0}, {182, 182, 182}, {0, 0, 0}, peano4::SplitInstruction::Mode::BottomUp}"
+        == "{{0, 0, 0}, {182, 182, 182}, {0, 0, 0}, peano4::SplitInstruction::Mode::BottomUp, "
+            "{" + ", ".join([repr(1.0 / 27)] * 3) + "}}"
     )
 
 
@@ -92,7 +93,8 @@ def test_one_marker_per_split():
         "peano4::SplitInstruction::Mode::AggressiveTopDown, "
         "peano4::SplitInstruction::Mode::BottomUp}"
     )
-    assert configuration.endswith(mode + "}")
+    assert (mode + ", {") in configuration
+    assert configuration.endswith(", ".join([repr(1.0 / 27)] * 3) + "}}")
 
 
 @pytest.mark.parametrize("modes", [[Hardcoded.BottomUp], ["sideways"] * 3])
