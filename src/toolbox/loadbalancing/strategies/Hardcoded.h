@@ -42,11 +42,20 @@ namespace toolbox {
  * The strategy does not say when a split happens. It hands out the splits
  * in the order given, and it hands out the @f$ k @f$ th split as soon as
  *
+ * 0. the mesh is stationary, i.e. no vertex is being refined or erased
+ *    anywhere,
  * 1. the splitting tree exists on this rank,
  * 2. the splitting tree holds more than numberOfCells[k] unrefined cells,
  *    i.e. it keeps at least one cell after the split, and
  * 3. Peano accepts the split, i.e. the splitting tree is not busy with
  *    another split or join.
+ *
+ * The first condition is there as Peano hands out only those cells that
+ * exist when the split takes effect, one mesh sweep after the instruction.
+ * Cells that are missing are not handed out later: a split that fires while
+ * the mesh is still growing yields a nearly empty tree. Offline plans (see
+ * the Python API) are computed for the final mesh, i.e. they assume that
+ * all splits fire once it exists.
  *
  * If one of these conditions does not hold, the @f$ k @f$ th split and all
  * subsequent splits wait for the next mesh sweep. Several splits can go out
@@ -66,10 +75,9 @@ namespace toolbox {
  * space-filling curve. We do not care about this inversion. The new tree
  * still gets the requested number of cells.
  *
- * As the splits wait until the splitting tree is large enough, they usually
- * fire once the mesh construction has reached the mesh level on which the
- * cells are to be found. For adaptive meshes, a split might hence fire before
- * the mesh construction has terminated.
+ * Splits therefore fire in the first mesh sweep in which the mesh does not
+ * change anymore. If an adaptive mesh keeps refining throughout the
+ * simulation, no split fires until it is stationary.
  *
  *
  * ## Split modes

@@ -1,5 +1,6 @@
 #include "toolbox/loadbalancing/strategies/Hardcoded.h"
 
+#include "peano4/grid/grid.h"
 #include "peano4/parallel/Node.h"
 #include "peano4/parallel/SpacetreeSet.h"
 #include "tarch/Assertions.h"
@@ -144,6 +145,19 @@ void toolbox::loadbalancing::strategies::Hardcoded::issueSplits() {
   std::map<int, int>                            cellsHandedOutInThisSweep;
   std::map<int, peano4::SplitInstruction::Mode> modeOfThisSweep;
 
+  if (
+    not _splits.empty()
+    and
+    not peano4::grid::isGridStationary(peano4::parallel::SpacetreeSet::getInstance().getGridStatistics())
+  ) {
+    logInfo(
+      "issueSplits()",
+      "mesh is still changing, so hold back all " << _splits.size(
+      ) << " remaining split(s) until the mesh has stabilised"
+    );
+    return;
+  }
+
   while (not _splits.empty()) {
     Split& split = _splits.front();
 
@@ -157,6 +171,21 @@ void toolbox::loadbalancing::strategies::Hardcoded::issueSplits() {
                                  .getGridStatistics(split.splittingTree)
                                  .getNumberOfLocalUnrefinedCells()
                                - cellsHandedOutInThisSweep[split.splittingTree];
+    logInfo(
+      "issueSplits()",
+      "next split "
+        << split.toString() << ": tree has "
+        << peano4::parallel::SpacetreeSet::getInstance()
+             .getGridStatistics(split.splittingTree)
+             .getNumberOfLocalUnrefinedCells()
+        << " unrefined cells, "
+        << cellsHandedOutInThisSweep[split.splittingTree]
+        << " already handed out in this sweep, i.e. " << remainingCells
+        << " remain. statistics="
+        << peano4::parallel::SpacetreeSet::getInstance()
+             .getGridStatistics(split.splittingTree)
+             .toString()
+    );
     if (remainingCells <= split.numberOfCells) {
       break;
     }
