@@ -41,8 +41,8 @@ ENTROPY_WAVE_END_TIME=0.00158
 GAUGE_WAVE_END_TIME=0.0185
 ## The single black hole takes more than 20 time steps on its refined meshes: Its
 ## coarsest time step size is some 0.09, and the Runge-Kutta runs refine the mesh
-## while they time step.
-SINGLE_BLACK_HOLE_END_TIME=0.3
+## while they time step. Its end times depend on the AMR levels (0.3 for zero and
+## one level, 0.2 for two, 0.1 for three) and are set in integration-study.py.
 
 if [ $# -ne 1 ]; then
   echo "usage: $0 <work directory outside of the repository>" >&2
@@ -123,7 +123,6 @@ study entropy-wave exahype2/euler/smooth-convergence-test/convergence-study.py \
   --end-time $ENTROPY_WAVE_END_TIME
 study gauge-wave exagrype/gauge-wave/convergence-study.py \
   --end-time $GAUGE_WAVE_END_TIME --output-directory "$WORK/gauge-wave/out"
-study single-black-hole exagrype/single-black-hole/integration-study.py \
-  --end-time $SINGLE_BLACK_HOLE_END_TIME
+study single-black-hole exagrype/single-black-hole/integration-study.py
 
 exit $FAILED

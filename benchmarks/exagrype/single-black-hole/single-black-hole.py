@@ -32,8 +32,10 @@ maximum volume size (--volume-size) is a hard bound, i.e. the mesh is never
 coarser than the regular mesh of this size. The refinement only ever
 subdivides cells around the black hole further, by --amr-levels levels of
 factor three each within --amr-radius of the puncture. It is available for
-both schemes. The fd4 scheme starts on the regular mesh and refines it while
-it time steps; it cannot combine AMR with the Kreiss-Oliger dissipation yet.
+both schemes, and both build the refined mesh before the first time step
+(SetupSimulationWithUserCodedRefinementCriterion of exahype2.api.fv and
+exahype2.api.rkfd4). The fd4 scheme cannot combine AMR with the Kreiss-Oliger
+dissipation yet.
 
 It requires a Peano build with
 
@@ -362,18 +364,13 @@ def create_numerical_scheme(solver, arguments):
                 )
             )
 
-    if arguments.scheme == "fv":
-        solver.grid_construction = package.SetupSimulationWithUserCodedRefinementCriterion(
-            solver,
-            volume_size=arguments.volume_size,
-            min_volume_size=min_volume_size(arguments),
-        )
-    else:
-        # fd4 has no refinement in the setup: It starts on the regular mesh
-        # and the time stepping refines it
-        solver.grid_construction = package.SetupSimulationOverRegularGrid(
-            solver, volume_size=arguments.volume_size
-        )
+    # Both schemes build the mesh which the refinement criterion asks for
+    # before the first time step
+    solver.grid_construction = package.SetupSimulationWithUserCodedRefinementCriterion(
+        solver,
+        volume_size=arguments.volume_size,
+        min_volume_size=min_volume_size(arguments),
+    )
     if arguments.checkpoint_interval > 0.0:
         solver.add_plotter(
             package.WriteCheckpoint(

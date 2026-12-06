@@ -237,14 +237,28 @@ snapshots hold the patches along the x-axis only. The study does not check wheth
 the solution, and the convergence safety guard does not apply to it. A set is one compiler with
 one scheme.
 
-As of 2026-11-29, the study has been configured only: all 80 setups with `spread-out` generate, but
-the simulations have never been run. The end time (0.3), the tolerance, the memory footprint and the
-runtimes are untested.
+The end time depends on the AMR levels, as the finer the mesh, the smaller the time step size and
+the more expensive a step: 0.3 for AMR 0 and 1, 0.2 for AMR 2, and 0.1 for AMR 3
+(`EndTimes` in `integration-study.py`; `--end-time` sets one end time for all runs, and
+`run-integration-tests.sh` does not pass one). The previous end time of 0.3 for all levels was too
+long for AMR 3 with `spread-out` (gi001, 2026-12-06, `fusion`, 224 trees: `fv` reached t=0.177
+and `rk4fd4` t=0.180 after 30 minutes, i.e. some 50 minutes for a run, whereas the runner's
+watchdog stops a run after 15 minutes by default). Use a new work directory after changing end
+times, as finished runs are reused.
+
+As of 2026-11-29, the study has been configured only. It has run partly since (see the notes
+above); the tolerance and the memory footprint are untested.
 
 If it fails:
 
-- "finest volume size ... instead of ..." with `rk4fd4`: it starts on the regular mesh and
-  refines while it time steps, i.e. the end time might be too short.
+- "finest volume size ... instead of ..." with `rk4fd4`: until 2026-12-06, `rk4fd4` started on the
+  regular mesh and refined one level per time step, with a time step size which shrinks by a
+  factor of three per level. It reached the finest mesh of AMR 3 only at t=0.128 (gi001: mesh size
+  6.37 up to t=0.088, then 2.12, 0.708 from t=0.118, and 0.236 from t=0.128), i.e. after the end
+  time of 0.1. Now `rk4fd4` uses `exahype2.api.rkfd4.SetupSimulationWithUserCodedRefinementCriterion`,
+  like `fv` (`exahype2.api.fv`), i.e. it builds the refined mesh before its first time step. The
+  new setup generates, but has not been built or run yet: if the message comes back, check
+  the setup first.
 - Only the runs with `spread-out` differ from the reference (only possible if the one-tree runs
   were added with `--load-balancing none spread-out`): the domain decomposition, or the
   time step in which the mesh is refined, differs. Compare the logs.
