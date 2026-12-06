@@ -264,6 +264,7 @@ void exahype2::CheckpointReader::createRefinementEvents() {
       peano4::grid::GridControlEvent::RefinementControl::Refine,
       middleThirdOffset,
       parentH / 3.0,
+      parentH,
       parentH
     ));
   }

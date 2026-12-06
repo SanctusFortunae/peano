@@ -28,6 +28,22 @@ before you report. pytest does not collect the script. You still need a built Pe
 the prerequisites below. The sections on the individual studies explain how to restrict or
 debug one of them; call its Python script directly for this.
 
+## Delete the patch files of every study that has passed
+
+Once a study has completed successfully, delete all Peano patch files (`*.peano-patch-file*`,
+including the `.bak` and merged meta files) which it has written into its work directory.
+They are only needed to compute the study's verdicts, but they take up most of the disk space.
+`run-integration-tests.sh` does this after each study which exits with status zero, and
+notes the number and size of the deleted files in its output. Keep the patch files of a study
+which fails, so the failure can be analysed. If you run a study's Python script directly
+(restricted runs, safety guard), delete its patch files yourself once it has passed, with
+`find <work directory of the study> -type f -name '*.peano-patch-file*' -delete`.
+
+Delete per study, never per run or set while the study is still running: the studies read
+the patch files of earlier runs (the references of the point source check and of the single
+black hole, and the test of the entropy wave whether a run is finished). For the same reason,
+a study which has passed and was cleaned up is not reused: rerun it in a new work directory.
+
 The script uses **short end times**, such that no run, apart from the ones of the single black
 hole (see its section), takes more than 20 time steps: 0.009
 (point source), 0.00158 (entropy wave, 18/6/2 steps on 243/81/27 grid cells per axis) and
@@ -204,8 +220,11 @@ load balancings, on the regular mesh (AMR 0) and with 1, 2 and 3 AMR levels on t
 i.e. 160 runs. It starts from the build variant `profile` (statistics build, maximum volume size
 1.2), but with a third of its domain (57.33, i.e. the same volume size 1.06 on the regular mesh)
 and a refinement radius of 2, so the runs fit into a workstation. The mesh holds 729 cells with
-AMR 0; counting the cells which the refinement criterion marks predicts 755, 1249 and 5695
-cells with one to three levels (216 volumes each). It needs `--with-gsl` and the `_stats` libraries,
+AMR 0. Counting only the cells which the refinement criterion marks would predict 755, 1249 and
+5695 cells with one to three levels (216 volumes each), but Peano refines far more: `fv`
+yielded 3979 and 12689 cells with one and two levels (gi001, 2026-12-05, commit 9d593b963), as
+every cell which asks for refinement grows into a 5x5x5 block of refined cells. See
+`peano4::grid::postprocessMergedRefinementBoxes()` in `src/peano4/grid/grid.h` for the reasons. It needs `--with-gsl` and the `_stats` libraries,
 on top of the prerequisites below.
 
 There is no exact solution. A run fails if it does not build or run, if a time step size is not

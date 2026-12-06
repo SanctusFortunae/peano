@@ -21,6 +21,17 @@
 # The generated code is compiled with the Intel compiler. It is taken from
 # INTEL_COMPILER_DIRECTORY if this directory exists, and from the PATH otherwise.
 #
+# Once a study has completed successfully, the script deletes all Peano patch
+# files (*.peano-patch-file*) which the study has written into its work
+# directory: They are only needed to compute the study's verdicts, i.e. by then
+# they are temporary files, but they take up most of the disk space. It keeps
+# them for a study which fails, so the failure can be analysed. The cleanup
+# happens per study and not per run or set, as the studies read the patch
+# files of earlier runs (the references of the point source and single black
+# hole, and the reuse test of the entropy wave). As a consequence, a study
+# which has passed is rerun from scratch in the same work directory, i.e. use a
+# new directory to rerun it anyway.
+#
 # The script exits with a non-zero status if any study fails.
 
 ## End times. The runs on the finest mesh take at most 20 time steps. All meshes
@@ -87,7 +98,21 @@ study() {
     >"$WORK/$name.log" 2>&1
   local status=$?
   echo "$(date +%T) $name exit $status"
-  [ $status -eq 0 ] || FAILED=1
+  if [ $status -eq 0 ]; then
+    remove_patch_files "$WORK/$name"
+  else
+    FAILED=1
+  fi
+}
+
+## Delete the Peano patch files of a study which has passed (see the header)
+remove_patch_files() {
+  local directory=$1
+  local count size
+  count=$(find "$directory" -type f -name '*.peano-patch-file*' | wc -l)
+  size=$(find "$directory" -type f -name '*.peano-patch-file*' -print0 | du -ch --files0-from=- 2>/dev/null | tail -n 1 | cut -f1)
+  find "$directory" -type f -name '*.peano-patch-file*' -delete
+  echo "$(date +%T) deleted $count patch file(s) (${size:-0}) in $directory"
 }
 
 # The studies run one after another, as each of them uses all cores
