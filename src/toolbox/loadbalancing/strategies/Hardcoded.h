@@ -317,27 +317,28 @@ public:
   /**
    * Ignore requests to switch the strategy off while splits are pending
    *
-   * ExaHyPE's setup switches the load balancing off once it has constructed
-   * the regular mesh, and the time stepping switches it off throughout a time
-   * step. The splits of an offline plan for an adaptive mesh are not due
-   * then: they wait for cells which the adaptivity criterion creates later.
-   * A strategy which could be switched off would never hand them out. We
-   * therefore accept enable(false) only once all splits have been issued, which
-   * is when the strategy switches itself off (finishStep()).
+   * The strategy switches itself off (finishStep()) as soon as all splits
+   * have been issued, and never before. ExaHyPE's setup therefore needs no
+   * special treatment of it: it keeps the load balancing on until the mesh
+   * adaptation of the setup has terminated and switches it off for the time
+   * stepping then, when no splits are left. Any other attempt to switch it off
+   * earlier (a hand-written main, the time stepping of a code that skipped the
+   * setup) is ignored, as the splits would never be handed out otherwise.
    */
   virtual void enable(bool value) override;
 
   /**
-   * Stagnated, or stuck with a split the mesh cannot serve yet
+   * Stagnated as soon as no split has happened recently
    *
-   * Besides the states of the superclass, the strategy has stagnated if the
-   * mesh is stationary and the next split's tree exists on this rank but does
-   * not hold more cells than the split hands out. Nothing happens on a
-   * stationary mesh, i.e. a mesh construction that waits for the strategy
-   * would repeat forever. It can terminate: if the mesh keeps growing in a
-   * later phase of the setup (the adaptivity criterion refines after the
-   * initial condition), the splits are handed out then. If it does not,
-   * finishMeshConstruction() reports the error.
+   * A split which waits for a finer mesh or for more cells is no activity:
+   * the strategy then does nothing, i.e. the mesh construction which waits
+   * for it terminates once the mesh is stationary. Splits that are still
+   * pending wait for a later phase of the setup (the adaptivity criterion
+   * refines after the initial condition) which repeats until the strategy has
+   * carried them out and the mesh is stationary again. If splits are left when
+   * the setup has finished, finishMeshConstruction() reports the error.
+   *
+   * The strategy stays enabled until the last split has been handed out.
    */
   virtual bool hasStagnated() const override;
 
@@ -356,27 +357,6 @@ public:
 
 private:
   static tarch::logging::Log _log;
-
-  /**
-   * Is the mesh stationary and does the tree of the next split hold too few
-   * cells
-   */
-  bool isNextSplitUnservableOnStationaryMesh() const;
-
-  /**
-   * Is the mesh stationary, but still coarser than the next split wants it
-   *
-   * The plan of an offline decomposition may be computed for a mesh which is
-   * finer than the regular mesh, e.g. with AMR levels around a black hole.
-   * The setup then builds the regular mesh first and refines it in a later
-   * step. The regular mesh is stationary at some point, though the split has
-   * to wait (Split::isMeshReady()). This is no reason to repeat the sweeps of
-   * the regular mesh: they would never terminate, as nothing
-   * refines the mesh there. The strategy hence reports that it has stagnated, and
-   * the later setup step, which repeats until the mesh is stationary and no split
-   * has happened recently, hands out the split once it has refined the mesh.
-   */
-  bool isNextSplitWaitingForFinerMesh() const;
 
   struct Split {
     int                            splittingTree;
@@ -397,6 +377,13 @@ private:
      *
      * Stationary mesh for OnceMeshSetupFinishes, otherwise the smallest mesh
      * width has to be at most maxMeshWidth.
+     *
+     * Tree 0 looks at the mesh width of the whole mesh. Any other tree, i.e. the
+     * head of a chain of ADR 0003 which hands cells on to further trees, looks at
+     * the mesh width of its own cells: other parts of the mesh are finer long
+     * before the head has unfolded the cell it has received, and the split would
+     * fire while the head holds a few coarse cells only. A tree which does not
+     * exist on this rank is not ready.
      */
     bool isMeshReady() const;
 

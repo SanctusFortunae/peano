@@ -7,6 +7,10 @@ from .Utils import no_split_result
 
 from .SFC import Peano_to_Cartesian_2d
 from .SFC import Peano_to_Cartesian_3d
+from .LeavesAlongSFC import distribute_leaves_along_sfc
+from .MultiscaleColouring import multiscale_colouring as _multiscale_colouring
+from .ChainedPartitions import chain_partitions as _chain_partitions
+from .SplitPlan import renumber_in_issue_order
 
 
 def split_tree(
@@ -17,6 +21,8 @@ def split_tree(
     enable_optimize_hierarchy: bool = False,
     require_all_children_for_hierarchy_optimization: bool = True,
     periodic_BC: list[bool] | None = None,
+    multiscale_colouring: bool = False,
+    chain_partitions: bool = False,
 #    enable_extract_split_instructions: bool = False,
 #    destination_ranks: list[int] | None = None,
     verbose: bool = False,
@@ -40,6 +46,10 @@ def split_tree(
             - "bfs_finest_first": level-order leaf collection within each level,
               but levels processed from finest to coarsest
             - "dfs": depth-first leaf collection
+            - "sfc": chunks of the Peano curve in the order in which Peano forks the trees: tree j > 0
+              gets the jth chunk, tree 0 keeps the tail. The chunks end between the cells of the finest complete level,
+              i.e. the trees of an adaptive mesh consist of whole cells of the regular mesh
+              (LeavesAlongSFC.distribute_leaves_along_sfc()).
         enable_propagate_bottom_up: If True, enable Stage II bottom-up subtree
             propagation after leaf redecomposition.
         enable_optimize_hierarchy: If True, enable Stage III hierarchical
@@ -49,6 +59,14 @@ def split_tree(
             periodic boundary conditions of your experiment, Stage I keeps
             the leaves along periodic boundaries on tree 0, too, and counts
             them towards tree 0's share. None means no periodic boundaries.
+        multiscale_colouring: If True, hand the ancestors of the leaves to the tree of their
+            descendants if all of them agree (second pass of the quantised decomposition, see
+            MultiscaleColouring.multiscale_colouring()). The trees then fork as soon as the mesh has
+            reached the level of their root cells (create_constructor_initialisation_string(), `early_forks`),
+            and the trees are numbered in the order of issue. Use the traversal "sfc" so that the plan
+            matches what Peano hands out.
+        chain_partitions: If True, additionally fuse chains of partitions into trees which fork
+            one coarse cell and split again (third pass, ChainedPartitions.chain_partitions()).
         require_all_children_for_hierarchy_optimization: Stage III guard for
             parent promotion. If True (default), a parent is only considered if
             all 3^d children exist. If False, Stage III may also promote mixed
@@ -79,7 +97,11 @@ def split_tree(
                  
     """
     traversal_mode = traversal.lower()
-    if traversal_mode == "bfs":
+    if traversal_mode == "sfc":
+        has_leaves_to_split, moved_nodes = distribute_leaves_along_sfc(
+            peano_tree, decomposition=decomposition, periodic_BC=periodic_BC
+        )
+    elif traversal_mode == "bfs":
         has_leaves_to_split, moved_nodes = distribute_leaves_bottom_up(
             peano_tree, decomposition=decomposition, finest_level_first=False, periodic_BC=periodic_BC
         )
@@ -93,7 +115,7 @@ def split_tree(
         )
     else:
         raise ValueError(
-            f"Unsupported traversal '{traversal}'. Use 'bfs', 'bfs_finest_first' or 'dfs'."
+            f"Unsupported traversal '{traversal}'. Use 'bfs', 'bfs_finest_first', 'dfs' or 'sfc'."
         )
 
     if not has_leaves_to_split:
@@ -112,6 +134,12 @@ def split_tree(
     # Update tree metadata after all stages
     peano_tree._subtree_count = len(decomposition)
     peano_tree.update_split_pattern()
+    if multiscale_colouring or chain_partitions:
+        _multiscale_colouring(peano_tree)
+        if chain_partitions:
+            _chain_partitions(peano_tree)
+        renumber_in_issue_order(peano_tree)
+
 
     if  verbose:
         print(f"Splitting complete. Subtree count: {peano_tree._subtree_count}")

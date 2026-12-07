@@ -160,12 +160,23 @@ toolbox::loadbalancing::strategies::Hardcoded::Split::Split(
 
 
 bool toolbox::loadbalancing::strategies::Hardcoded::Split::isMeshReady() const {
-  const peano4::grid::GridStatistics statistics
+  const peano4::grid::GridStatistics globalStatistics
     = peano4::parallel::SpacetreeSet::getInstance().getGridStatistics();
   if (maxMeshWidth == OnceMeshSetupFinishes) {
-    return peano4::grid::isGridStationary(statistics);
+    return peano4::grid::isGridStationary(globalStatistics);
   }
-  return statistics.getMinH(0) <= maxMeshWidth * (1.0 + 1e-10);
+  if (splittingTree != 0) {
+    if (not peano4::parallel::SpacetreeSet::getInstance().isLocalSpacetree(
+          splittingTree
+        )) {
+      return false;
+    }
+    return peano4::parallel::SpacetreeSet::getInstance()
+             .getGridStatistics(splittingTree)
+             .getMinH(0)
+           <= maxMeshWidth * (1.0 + 1e-10);
+  }
+  return globalStatistics.getMinH(0) <= maxMeshWidth * (1.0 + 1e-10);
 }
 
 
@@ -297,48 +308,8 @@ void toolbox::loadbalancing::strategies::Hardcoded::enable(bool value) {
 }
 
 
-bool toolbox::loadbalancing::strategies::Hardcoded::
-  isNextSplitUnservableOnStationaryMesh() const {
-  if (
-    _splits.empty()
-    or
-    not _hasKeptAndValidatedLocalSplits
-    or
-    not peano4::grid::isGridStationary(peano4::parallel::SpacetreeSet::getInstance().getGridStatistics())
-  ) {
-    return false;
-  }
-
-  const Split& split = _splits.front();
-  if (not peano4::parallel::SpacetreeSet::getInstance().isLocalSpacetree(
-        split.splittingTree
-      )) {
-    // The tree will come into existence through an earlier split.
-    return false;
-  }
-
-  return peano4::parallel::SpacetreeSet::getInstance()
-           .getGridStatistics(split.splittingTree)
-           .getNumberOfLocalUnrefinedCells()
-         <= split.numberOfCells;
-}
-
-
-bool toolbox::loadbalancing::strategies::Hardcoded::
-  isNextSplitWaitingForFinerMesh() const {
-  return not _splits.empty()
-         and _hasKeptAndValidatedLocalSplits
-         and peano4::grid::isGridStationary(
-           peano4::parallel::SpacetreeSet::getInstance().getGridStatistics()
-         )
-         and not _splits.front().isMeshReady();
-}
-
-
 bool toolbox::loadbalancing::strategies::Hardcoded::hasStagnated() const {
-  return AbstractLoadBalancing::hasStagnated()
-         or isNextSplitUnservableOnStationaryMesh()
-         or isNextSplitWaitingForFinerMesh();
+  return AbstractLoadBalancing::hasStagnated() or not hasSplitRecently();
 }
 
 

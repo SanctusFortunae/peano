@@ -197,6 +197,12 @@ def parse_arguments():
         help="Volumes/grid cells per axis per mesh cell. Has to be even, so no volume centre hits the puncture.",
     )
     mesh.add_argument("--mass", type=float, default=1.0, help="Mass of the black hole.")
+    mesh.add_argument(
+        "--initial-data",
+        choices=["single-black-hole", "flat"],
+        default="single-black-hole",
+        help="single-black-hole: TwoPunctures. flat: flat spacetime. The mesh does not depend on the data (the refinement criterion looks at the position), i.e. flat is a cheap stand-in for studies of the load balancing. TwoPunctures needs several GB of memory for its setup.",
+    )
 
     time = parser.add_argument_group("time and checkpoints")
     time.add_argument(
@@ -262,7 +268,29 @@ def parse_arguments():
         "--decomposition",
         choices=["equidistant", "quantised"],
         default="equidistant",
-        help="Chunk sizes of the hardcoded load balancing. equidistant: every tree gets the same number of cells. quantised: chunk sizes are multiples of 3^(k*d) cells, i.e. trees hold (almost) complete subtrees and few virtual cells, but they might be imbalanced.",
+        help="Chunk sizes of the hardcoded load balancing. equidistant: every tree gets the same number of cells. quantised: chunk sizes are multiples of 3^(k*d) cells as coarse as --quantised-tolerance allows, i.e. trees hold (almost) complete subtrees and few virtual cells. The trees fork as early as possible: quantised implies --multiscale-colouring.",
+    )
+    balancing.add_argument(
+        "--quantised-tolerance",
+        type=float,
+        default=0.1,
+        help="Largest relative deviation of a quantised chunk from the optimum (--decomposition quantised).",
+    )
+    balancing.add_argument(
+        "--multiscale-colouring",
+        action="store_true",
+        help="Second pass of the quantised decomposition: the trees fork as soon as the mesh has reached the level of their root cells instead of waiting for the finest level (hardcoded load balancing, bottom-up splits only).",
+    )
+    balancing.add_argument(
+        "--chains",
+        action="store_true",
+        help="Third pass of the quantised decomposition: chains of partitions fork one coarse cell and split again, i.e. the trees form a hierarchy. Implies --multiscale-colouring.",
+    )
+    balancing.add_argument(
+        "--traversal",
+        choices=["bfs_finest_first", "bfs", "dfs", "sfc"],
+        default=None,
+        help="Order in which the offline plan hands out the leaves. The default is sfc (chunks along the space-filling curve, in the order in which Peano forks the trees) with --multiscale-colouring or --chains, and bfs_finest_first otherwise.",
     )
     balancing.add_argument(
         "--split-mode",
@@ -336,6 +364,17 @@ def parse_arguments():
         parser.error("--trees has to be at least 2 for the hardcoded load balancing")
     if arguments.mesh_file is not None and arguments.load_balancing != "hardcoded":
         parser.error("--mesh-file requires --load-balancing hardcoded")
+    arguments.multiscale_colouring = (
+        arguments.multiscale_colouring
+        or arguments.chains
+        or arguments.decomposition == "quantised"
+    )
+    if arguments.multiscale_colouring and arguments.split_mode != "bottom-up":
+        parser.error(
+            "--multiscale-colouring, --chains and --decomposition quantised need --split-mode bottom-up"
+        )
+    if arguments.quantised_tolerance < 0.0:
+        parser.error("--quantised-tolerance must not be negative")
     if arguments.checkpoint_interval < 0.0 or arguments.plot_interval < 0.0:
         parser.error("--checkpoint-interval and --plot-interval must not be negative")
     return arguments
@@ -506,14 +545,25 @@ def create_load_balancing(arguments):
         )
     if arguments.decomposition == "quantised":
         decomposition = Decomposition.quantised_splitting(
-            peano_tree=tree, number_of_subtrees=arguments.trees, dimension=3
+            peano_tree=tree,
+            number_of_subtrees=arguments.trees,
+            dimension=3,
+            maximum_imbalance=arguments.quantised_tolerance,
         )
     else:
         decomposition = Decomposition.equidistant_splitting(
             peano_tree=tree, number_of_subtrees=arguments.trees
         )
+    traversal = arguments.traversal or (
+        "sfc" if arguments.multiscale_colouring else "bfs_finest_first"
+    )
     SplitTrees.split_tree(
-        tree, decomposition=decomposition, periodic_BC=[False, False, False]
+        tree,
+        decomposition=decomposition,
+        traversal=traversal,
+        periodic_BC=[False, False, False],
+        multiscale_colouring=arguments.multiscale_colouring,
+        chain_partitions=arguments.chains,
     )
     destination_ranks = Hardcoded.assign_trees_to_ranks_round_Robin(
         number_of_subtrees=tree.number_of_subtrees, max_ranks=1
@@ -540,9 +590,12 @@ def main():
         # puncture (src/exagrype/ccz4/adrs/0012-a-switch-selects-alpha-kappa1-instead-of-kappa1.md)
         parameters={"CCZ4b": 1, "CCZ4s": 1, "CCZ4k1Rescaled": 1},
     )
-    solver.add_pde_term(
-        exagrype.api.initialvalues.single_black_hole(mass=arguments.mass)
-    )
+    if arguments.initial_data == "flat":
+        solver.add_pde_term(exagrype.api.initialvalues.flat())
+    else:
+        solver.add_pde_term(
+            exagrype.api.initialvalues.single_black_hole(mass=arguments.mass)
+        )
     solver.enforce_ccz4_constraint(EnforceModes[arguments.enforce_constraints])
     solver.add_pde_term(
         exahype2.api.SommerfeldBoundaryConditions(

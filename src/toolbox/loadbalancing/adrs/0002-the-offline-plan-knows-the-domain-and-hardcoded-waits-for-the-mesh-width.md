@@ -32,10 +32,14 @@ unreachable, and the real run of the single black hole (profile variant, 12 tree
   values. They reject a domain which differs from the files by more than a thousandth of
   the domain size. `OfflineDecomposition.py` has `--domain-offset` and `--domain-size`.
   The single black hole passes `[-L/2]^3` and `[L]^3` on both paths.
-- `Hardcoded::hasStagnated()` is also true if the mesh is stationary and the next split
-  is not ready (`isNextSplitWaitingForFinerMesh()`). The setup leaves the phase
-  without refinement, and the phase which repeats until the mesh is stationary and no split
-  has happened recently hands out the split once the criterion has refined the mesh.
+- `Hardcoded::hasStagnated()` is true as soon as no split has happened recently: a split which
+  waits for a finer mesh is no activity (revised 2026-12-07; it used to test the next split
+  explicitly). Hardcoded switches itself off when its last split has been issued, and never
+  before. With an adaptivity criterion, the setup keeps the load balancing on through the
+  mesh adaptation and switches it off behind the last task of the setup. The initial mesh
+  construction repeats until the mesh is stationary and no split happens, i.e. the phase
+  ends on a mesh which is too coarse for the next split, and the mesh adaptation hands out
+  the split once the criterion has refined the mesh.
 
 ## Consequences
 
