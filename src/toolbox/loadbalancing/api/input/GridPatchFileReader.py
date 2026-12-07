@@ -315,7 +315,7 @@ def _tree_from_size_groups(name, dimensions, size_groups, domain_offset_argument
 		tree_matrix   = [None]*total_level
 		for size, offsets in size_group.items():
 			size_tuple = tuple(map(float, size.split()))
-			level=int( math.log( int(round_sig(domain_size[0]/size_tuple[0],1)), 3) )
+			level=round( math.log( int(round_sig(domain_size[0]/size_tuple[0],1)), 3) )
 			matrix_size=(3**level)
 			#print(level, matrix_size)
 
