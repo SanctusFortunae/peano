@@ -79,13 +79,17 @@ def test_adapt_mesh_task_sits_between_initial_condition_and_projection(tmp_path)
 def test_load_balancing_stays_on_until_the_mesh_adaptation_has_terminated(tmp_path):
     with_criterion = _setup_graph(_solver(with_criterion=True), tmp_path)
     [switch_off] = [
-        task for task in with_criterion.tasks if task.name.endswith("Consolidate load balancing")
+        task
+        for task in with_criterion.tasks
+        if task.name.endswith("Consolidate load balancing")
     ]
     assert switch_off.dependencies == [_task(with_criterion, "Project on faces")]
 
     without_criterion = _setup_graph(_solver(with_criterion=False), tmp_path)
     [switch_off] = [
-        task for task in without_criterion.tasks if task.name.endswith("Consolidate load balancing")
+        task
+        for task in without_criterion.tasks
+        if task.name.endswith("Consolidate load balancing")
     ]
     assert switch_off.dependencies != []
     assert _task(without_criterion, "Initial condition") not in switch_off.dependencies

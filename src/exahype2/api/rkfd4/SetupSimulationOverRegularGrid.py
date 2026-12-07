@@ -113,7 +113,13 @@ class SetupSimulationOverRegularGrid(Solver.GridConstruction):
         self._construct_task_graph(exahype2_project, peano_project, setup_simulation)
         self._report_task_graph(setup_simulation)
 
-    def _construct_task_graph(self, exahype2_project, peano_project, setup_simulation, switch_off_load_balancing: bool = True):
+    def _construct_task_graph(
+        self,
+        exahype2_project,
+        peano_project,
+        setup_simulation,
+        switch_off_load_balancing: bool = True,
+    ):
         """!
 
         Add the tasks of the setup over a regular mesh to setup_simulation
@@ -233,7 +239,9 @@ class SetupSimulationOverRegularGrid(Solver.GridConstruction):
         # onto the coarse faces. Only numerical schemes which support
         # adaptive meshes offer this restriction. On a regular mesh, there
         # are no hanging faces, i.e. the action set does nothing there.
-        if hasattr(self._solver.numerical_scheme, "create_restriction_of_hanging_faces"):
+        if hasattr(
+            self._solver.numerical_scheme, "create_restriction_of_hanging_faces"
+        ):
             project_on_faces_task.add_action_set(
                 self._solver.numerical_scheme.create_restriction_of_hanging_faces()
             )

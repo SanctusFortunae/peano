@@ -151,7 +151,9 @@ class SetupSimulationWithUserCodedRefinementCriterion(SetupSimulationOverRegular
             for last_task in [
                 task
                 for task in setup_simulation.tasks
-                if not any(task in other.dependencies for other in setup_simulation.tasks)
+                if not any(
+                    task in other.dependencies for other in setup_simulation.tasks
+                )
             ]:
                 switch_off_task.add_dependency(last_task)
             setup_simulation.add_task(switch_off_task)

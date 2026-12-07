@@ -280,7 +280,7 @@ public:
     std::initializer_list<int>     destinationRanks,
     peano4::SplitInstruction::Mode mode = peano4::SplitInstruction::Mode::
       BottomUp,
-    std::initializer_list<double>  maxMeshWidths = {}
+    std::initializer_list<double> maxMeshWidths = {}
   );
 
   /**
@@ -378,12 +378,12 @@ private:
      * Stationary mesh for OnceMeshSetupFinishes, otherwise the smallest mesh
      * width has to be at most maxMeshWidth.
      *
-     * Tree 0 looks at the mesh width of the whole mesh. Any other tree, i.e. the
-     * head of a chain of ADR 0003 which hands cells on to further trees, looks at
-     * the mesh width of its own cells: other parts of the mesh are finer long
-     * before the head has unfolded the cell it has received, and the split would
-     * fire while the head holds a few coarse cells only. A tree which does not
-     * exist on this rank is not ready.
+     * Tree 0 looks at the mesh width of the whole mesh. Any other tree, i.e.
+     * the head of a chain of ADR 0003 which hands cells on to further trees,
+     * looks at the mesh width of its own cells: other parts of the mesh are
+     * finer long before the head has unfolded the cell it has received, and the
+     * split would fire while the head holds a few coarse cells only. A tree
+     * which does not exist on this rank is not ready.
      */
     bool isMeshReady() const;
 
