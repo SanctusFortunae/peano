@@ -68,6 +68,11 @@ unfolds and splits again, handing out the cells of the others once the mesh is t
   their roots), i.e. the tree topology is encoded by the colouring alone.
 - The split of the head is a top-down split of one cell at the level of `c`. Maximal cells `c` are chosen.
 - Chains need pass 2 (colouring of complete blocks) and the renumbering.
+- Chains are no partitioning strategy of their own and do not deliver a working partitioning on their
+  own. They may improve some things (the depth of the topology, the number of virtual cells), but they are
+  meant to be used in combination with multiscale colouring (pass 2), and only that combination is
+  meant to work. Rows and options called "chains" below (`--chains` of the benchmark implies
+  `--multiscale-colouring`) always denote this combination, i.e. chains on top of the multiscale colouring.
 
 ### Composition
 
@@ -127,7 +132,7 @@ local cells, median seconds of the setup and of the average time step sweep:
   offer little room for quantisation.
 - **The time step sweep does not change measurably** with 4 threads (differences of a few percent; the laptop timings are
   bimodal). The study measures balance, setup and virtual cells; it does not claim a speedup of the time stepping.
-- **Pass 3 (chains)** only forms chains with enough trees (AMR 0: 27 trees and more, AMR 1: 27 trees with equidistant chunks). On AMR 0
+- **Pass 3 (chains)**, on top of pass 2, only forms chains with enough trees (AMR 0: 27 trees and more, AMR 1: 27 trees with equidistant chunks). On AMR 0
   with 27 trees, the run realises the plan. On AMR 1 with 27 trees it does not (3.58 against 1.10 planned): the six trees which
   the head tree 1 forks off fire their splits before the head cell has unfolded, i.e. the head keeps four patches and tree 0
   ends up with the rest. The gates look at the finest mesh width of the whole mesh (`getMinH(0)`), not at the one below the head.
@@ -164,8 +169,10 @@ which the run realises (`max/opt`) are those of the plan (`inspect-decomposition
 
 ## Open
 
-- Chains on AMR need a gate which looks at the mesh below the head tree (see the last point of the results), or the
-  child splits have to wait until the head holds the cells.
+- Chains (always on top of the multiscale colouring, see pass 3) on AMR need a gate which looks at the mesh below the
+  head tree (see the last point of the results), or the child splits have to wait until the head holds the cells.
+  Reproduced on 2026-12-07 (AMR 1, 27 trees, flat data, `fv`): multiscale and the quantised variants realise their
+  plans, chains with multiscale does not (the first 18 trees hold 3 to 376 instead of 81 to 120 leaves).
 - Pass 1 does not prefer alignments which would create more chains.
 - TwoPunctures needs more than 9 GB for its setup; the study uses flat initial data (`--initial-data flat`), as mesh and
   per-cell cost do not depend on the data.
