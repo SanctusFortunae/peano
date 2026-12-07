@@ -149,9 +149,8 @@ class SetupSimulationOverRegularGrid(Solver.GridConstruction):
             entity=peano4.api.taskgraph.Task.GridEntity.CELL,
             task_has_to_repeat=(
                 "not peano4::grid::isGridStationary( peano4::parallel::SpacetreeSet::getInstance().getGridStatistics() )"
-                " or ( ::toolbox::loadbalancing::LoadBalancingService::getInstance().hasLoadBalancing()"
-                " and ( not ::toolbox::loadbalancing::LoadBalancingService::getInstance().getLoadBalancing()->hasStagnated()"
-                " or not ::toolbox::loadbalancing::LoadBalancingService::getInstance().getLoadBalancing()->hasMeshBeenStationary() ) )"
+                " or "
+                + toolbox.loadbalancing.api.actionsets.LoadBalancing.IS_LOAD_BALANCING_BUSY
             ),
         )
         consolidate_load_balancing_task = peano4.api.taskgraph.Task(

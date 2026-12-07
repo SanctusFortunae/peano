@@ -98,10 +98,11 @@ def test_load_balancing_stays_on_until_the_mesh_adaptation_has_terminated(tmp_pa
 def test_adapt_mesh_task_repeats_until_the_load_balancing_has_stagnated(tmp_path):
     graph = _setup_graph(_solver(with_criterion=True), tmp_path)
     condition = _task(graph, "Adapt mesh").has_to_repeat
-    assert "hasStagnated()" in condition
-    assert "hasMeshBeenStationary()" in condition
-    # Without a load balancing, the extra terms are guarded away
-    assert "hasLoadBalancing()" in condition
+    # The service answers false without a load balancing, i.e. the call needs no guard
+    assert (
+        toolbox.loadbalancing.api.actionsets.LoadBalancing.IS_LOAD_BALANCING_BUSY
+        in condition
+    )
 
 
 def test_adapt_mesh_task_hosts_criterion_and_initialisation(tmp_path):
@@ -183,8 +184,10 @@ def test_finite_differences_adapt_mesh_task_balances_load_like_finite_volumes(tm
     graph = _setup_graph(solver, tmp_path)
     adapt = _task(graph, "Adapt mesh")
     assert adapt.has_to_repeat == SetupFD.RepeatCondition
-    assert "hasStagnated()" in adapt.has_to_repeat
-    assert "hasMeshBeenStationary()" in adapt.has_to_repeat
+    assert (
+        toolbox.loadbalancing.api.actionsets.LoadBalancing.IS_LOAD_BALANCING_BUSY
+        in adapt.has_to_repeat
+    )
     assert any(
         isinstance(action_set, toolbox.loadbalancing.api.actionsets.LoadBalancing)
         for action_set in adapt.action_sets

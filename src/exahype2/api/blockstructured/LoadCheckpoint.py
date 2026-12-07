@@ -323,9 +323,8 @@ class LoadCheckpoint(Solver.GridConstruction):
             entity=Entity.CELL,
             task_has_to_repeat=(
                 "not peano4::grid::isGridStationary( peano4::parallel::SpacetreeSet::getInstance().getGridStatistics() )"
-                " or ( ::toolbox::loadbalancing::LoadBalancingService::getInstance().hasLoadBalancing()"
-                " and ( not ::toolbox::loadbalancing::LoadBalancingService::getInstance().getLoadBalancing()->hasStagnated()"
-                " or not ::toolbox::loadbalancing::LoadBalancingService::getInstance().getLoadBalancing()->hasMeshBeenStationary() ) )"
+                " or "
+                + toolbox.loadbalancing.api.actionsets.LoadBalancing.IS_LOAD_BALANCING_BUSY
             ),
         )
         refine_task.add_action_set(_RefineFromCheckpoint(reader, includes))
