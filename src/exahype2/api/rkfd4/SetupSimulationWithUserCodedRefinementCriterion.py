@@ -65,7 +65,7 @@ class SetupSimulationWithUserCodedRefinementCriterion(SetupSimulationOverRegular
     works on the refined mesh, too. Strategies with a finite list of
     instructions (toolbox::loadbalancing::strategies::Hardcoded) have switched
     themselves off by then. A plan which an offline decomposition has computed for the
-    adaptive mesh (see @ref page_toolbox_loadbalancing_api) asks for more cells
+    adaptive mesh (see @ref page_toolbox_loadbalancing_offline) asks for more cells
     than the regular mesh holds: the strategy hands out the splits once the
     criterion has refined the mesh and it is stationary. The initial condition
     of the cells which the refinement creates is set before the split, as the

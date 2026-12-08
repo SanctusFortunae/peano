@@ -2,14 +2,14 @@
 # use, please see the copyright notice at www.peano-framework.org
 """!
 
-Second pass of the quantised decomposition: multiscale colouring
+Second pass of the quantised decomposition: bottom-up propagation
 
 See the ADR toolbox/loadbalancing/adrs/0003. split_tree() colours the leaves. The ancestors of
 the leaves remain with tree 0, i.e. each leaf of a tree is a root cell of its own: when the
 first tree hands over the cells, it has to hand over the leaves one by one, which can happen
 only once the mesh is complete.
 
-multiscale_colouring() hands the ancestors to the tree of their descendants. A cell whose
+bottom_up_propagation() hands the ancestors to the tree of their descendants. A cell whose
 children belong to one and the same tree belongs to this tree, too. A tree of m * 3^(k d) leaves
 along the space-filling curve then consists of m cells k levels above the leaves, and of no
 more than a few cells on coarser and finer levels where the chunk starts and ends. These
@@ -25,7 +25,7 @@ from ..Tree import Tree
 from . import TreeArrays
 
 
-def multiscale_colouring(peano_tree: Tree) -> int:
+def bottom_up_propagation(peano_tree: Tree) -> int:
     """!
     Hand every ancestor whose children belong to one tree to this tree
 

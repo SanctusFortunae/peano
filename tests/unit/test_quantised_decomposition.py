@@ -1,6 +1,6 @@
 """
 The three passes of the quantised decomposition (ADR src/toolbox/loadbalancing/adrs/0003):
-quantised chunk sizes, multiscale colouring and chains of partitions.
+quantised chunk sizes, bottom-up propagation and multiscale tree topology.
 """
 
 import random
@@ -9,10 +9,10 @@ import pytest
 
 from toolbox.loadbalancing.api.input.RegularGridGenerator import RegularGridGenerator
 import toolbox.loadbalancing.api.output.Hardcoded as Hardcoded
-import toolbox.loadbalancing.api.strategies.ChainedPartitions as ChainedPartitions
+import toolbox.loadbalancing.api.strategies.MultiscaleTreeTopology as MultiscaleTreeTopology
 import toolbox.loadbalancing.api.strategies.Decomposition as Decomposition
 import toolbox.loadbalancing.api.strategies.LeavesAlongSFC as LeavesAlongSFC
-import toolbox.loadbalancing.api.strategies.MultiscaleColouring as MultiscaleColouring
+import toolbox.loadbalancing.api.strategies.BottomUpPropagation as BottomUpPropagation
 import toolbox.loadbalancing.api.strategies.SplitPlan as SplitPlan
 import toolbox.loadbalancing.api.strategies.SplitTrees as SplitTrees
 import toolbox.loadbalancing.api.strategies.TreeArrays as TreeArrays
@@ -162,13 +162,13 @@ def test_sfc_distribution_cuts_between_atoms_on_an_adaptive_mesh():
 # Pass 2
 
 
-def test_multiscale_colouring_hands_complete_blocks_to_their_tree():
+def test_bottom_up_propagation_hands_complete_blocks_to_their_tree():
     tree = regular_tree(2, 3)
     SplitTrees.split_tree(tree, decomposition=[180, 180, 180, 189], traversal="sfc")
     weights, colours = TreeArrays.read_arrays(tree)
     assert (colours[1] == 0).all() and (colours[0] == 0).all()
 
-    changed = MultiscaleColouring.multiscale_colouring(tree)
+    changed = BottomUpPropagation.bottom_up_propagation(tree)
     assert changed > 0
     assert tree._early_forks
     weights, colours = TreeArrays.read_arrays(tree)
@@ -185,7 +185,7 @@ def test_multiscale_colouring_hands_complete_blocks_to_their_tree():
             if len(leaf_colours) == 1:
                 assert int(colours[1][x][y]) == leaf_colours.pop()
     # A second run does not change anything
-    assert MultiscaleColouring.multiscale_colouring(tree) == 0
+    assert BottomUpPropagation.bottom_up_propagation(tree) == 0
 
 
 def test_multiscale_split_plan_hands_over_cells_of_a_coarse_level():
@@ -194,7 +194,7 @@ def test_multiscale_split_plan_hands_over_cells_of_a_coarse_level():
         tree,
         decomposition=[180, 180, 180, 189],
         traversal="sfc",
-        multiscale_colouring=True,
+        bottom_up_propagation=True,
     )
     plan = SplitPlan.extract_split_plan(tree)
     assert [split.target for split in plan] == [1, 2, 3]
@@ -209,7 +209,7 @@ def test_split_plan_counts_cells_of_the_finest_root_level():
     tree = regular_tree(2, 3)
     # 90 = one cell of level 0 (81 leaves) and one cell of level 1 (9 leaves)
     SplitTrees.split_tree(
-        tree, decomposition=[549, 90, 90], traversal="sfc", multiscale_colouring=True
+        tree, decomposition=[549, 90, 90], traversal="sfc", bottom_up_propagation=True
     )
     plan = SplitPlan.extract_split_plan(tree)
     first = plan[0]
@@ -233,7 +233,7 @@ def test_trees_are_numbered_in_the_order_of_their_issue():
         for y in range(9):
             colours[2][x][y] = 2
     TreeArrays.write_colours(tree, weights, colours)
-    MultiscaleColouring.multiscale_colouring(tree)
+    BottomUpPropagation.bottom_up_propagation(tree)
     before = SplitPlan.extract_split_plan(tree)
     assert [(split.level, split.target) for split in before] == sorted(
         (split.level, split.target) for split in before
@@ -250,7 +250,7 @@ def test_hardcoded_string_forks_on_the_level_of_the_roots():
         tree,
         decomposition=[180, 180, 180, 189],
         traversal="sfc",
-        multiscale_colouring=True,
+        bottom_up_propagation=True,
     )
     configuration, mode = Hardcoded.create_constructor_initialisation_string(
         tree, Hardcoded.assign_trees_to_ranks_round_Robin(4, 1), number_of_ranks=1
@@ -283,13 +283,13 @@ def two_trees_per_cell(extra_trees):
         tree,
         decomposition=[729 - sum(sizes)] + sizes,
         traversal="sfc",
-        multiscale_colouring=True,
-        chain_partitions=True,
+        bottom_up_propagation=True,
+        multiscale_tree_topology=True,
     )
     return tree
 
 
-def test_chains_fork_one_cell_and_split_again():
+def test_multiscale_tree_topology_forks_one_cell_and_split_again():
     tree = two_trees_per_cell(8)
     plan = SplitPlan.extract_split_plan(tree)
     assert len(plan) == 16
@@ -321,7 +321,7 @@ def test_chain_never_contains_tree_zero():
     SplitTrees.split_tree(
         tree, decomposition=[729 - sum(sizes)] + sizes, traversal="sfc"
     )
-    chains = ChainedPartitions.chain_partitions(tree)
+    chains = MultiscaleTreeTopology.multiscale_tree_topology(tree)
     assert len(chains) == 8
     for chain in chains:
         assert 0 not in chain.trees
@@ -332,12 +332,12 @@ def test_no_chain_if_a_tree_leaves_the_cell():
     # Chunks of 60 leaves cut through the cells of level 0 (81 leaves)
     tree = regular_tree(2, 3)
     SplitTrees.split_tree(tree, decomposition=[9] + [60] * 12, traversal="sfc")
-    assert ChainedPartitions.chain_partitions(tree) == []
+    assert MultiscaleTreeTopology.multiscale_tree_topology(tree) == []
     plan = SplitPlan.extract_split_plan(tree)
     assert SplitPlan.topology_depth(plan) == 1
 
 
-def test_chains_nest():
+def test_multiscale_tree_topologies_nest():
     # Level 0 of a 2d tree with four levels: 729 leaves per cell, 81 per cell of level 1.
     # One cell of level 0 holds the trees 40, 41 (together one cell of level 1), and eight trees of one cell of level 1 each.
     tree = regular_tree(2, 4)
@@ -347,8 +347,8 @@ def test_chains_nest():
         tree,
         decomposition=[rest] + sizes,
         traversal="sfc",
-        multiscale_colouring=True,
-        chain_partitions=True,
+        bottom_up_propagation=True,
+        multiscale_tree_topology=True,
     )
     plan = SplitPlan.extract_split_plan(tree)
     assert SplitPlan.topology_depth(plan) == 3

@@ -324,12 +324,12 @@ def create_constructor_initialisation_string(
     @param early_forks: bool or None
       False emits the splits of the leaves, i.e. extract_split_instructions(): all trees
       are children of tree 0, and each split fires once the mesh has reached the finest level of the plan.
-      True emits the splits of the roots (SplitPlan.extract_split_plan()), as the multiscale
-      colouring and the chains of the quantised decomposition (ADR 0003) produce them: each split gets
+      True emits the splits of the roots (SplitPlan.extract_split_plan()), as the bottom-up
+      propagation and the multiscale tree topology of the quantised decomposition (ADR 0003) produce them: each split gets
       the mesh width of the level of its roots and hands over cells of this level, i.e. it fires as soon
       as the mesh has reached this level, and the parent of a split can be any tree. The splits are
       bottom-up unless you overwrite the modes. None follows the tree, which remembers that
-      multiscale_colouring() has run.
+      bottom_up_propagation() has run.
 
     @return `(hardcoded_config, hardcoded_mode)` where hardcoded_config is the
       complete constructor argument string and hardcoded_mode is the mode

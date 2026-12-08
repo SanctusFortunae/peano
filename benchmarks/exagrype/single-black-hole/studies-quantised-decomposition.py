@@ -5,7 +5,7 @@
 Study the three passes of the quantised decomposition on the single black hole
 
 ADR toolbox/loadbalancing/adrs/0003 splits the quantised decomposition into three passes
-(quantised chunk sizes, multiscale colouring, chains of partitions). The script builds and
+(quantised chunk sizes, bottom-up propagation, multiscale tree topology). The script builds and
 runs the single black hole with each combination of the passes for the regular mesh (AMR 0)
 and one level of adaptive mesh refinement (AMR 1), and it reports
 
@@ -41,10 +41,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 Strategies = {
     "equidistant": "--decomposition equidistant",
     "quantised": "--decomposition quantised",
-    "multiscale": "--decomposition equidistant --multiscale-colouring",
-    "quantised+multiscale": "--decomposition quantised --multiscale-colouring",
-    "chains": "--decomposition equidistant --chains",
-    "quantised+chains": "--decomposition quantised --chains",
+    "bottom-up-propagation": "--decomposition equidistant --bottom-up-propagation",
+    "quantised+bottom-up-propagation": "--decomposition quantised --bottom-up-propagation",
+    "multiscale-tree-topology": "--decomposition equidistant --multiscale-tree-topology",
+    "quantised+multiscale-tree-topology": "--decomposition quantised --multiscale-tree-topology",
 }
 
 

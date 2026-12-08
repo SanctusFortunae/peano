@@ -2,12 +2,12 @@
 # use, please see the copyright notice at www.peano-framework.org
 """!
 
-The splits which replay a multiscale colouring, in the order in which Peano has to issue them
+The splits which replay a bottom-up propagation, in the order in which Peano has to issue them
 
 See the ADR toolbox/loadbalancing/adrs/0003. extract_split_instructions() describes the splits of
 a colouring of the leaves only: Each tree is introduced at the level of its leaves, all trees are
-children of tree 0, and the splits fire once the mesh is complete. After the multiscale colouring
-and the chains, a tree is introduced by few root cells on a coarse level, and its parent can be
+children of tree 0, and the splits fire once the mesh is complete. After the bottom-up propagation
+and the multiscale tree topology, a tree is introduced by few root cells on a coarse level, and its parent can be
 another tree than tree 0. This module extracts these splits (extract_split_plan()), and it numbers
 the trees such that tree t is the tth tree which Peano creates (renumber_in_issue_order()).
 

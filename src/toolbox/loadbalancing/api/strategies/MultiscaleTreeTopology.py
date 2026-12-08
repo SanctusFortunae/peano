@@ -2,9 +2,9 @@
 # use, please see the copyright notice at www.peano-framework.org
 """!
 
-Third pass of the quantised decomposition: chains of partitions
+Third pass of the quantised decomposition: multiscale tree topology (chains of partitions)
 
-See the ADR toolbox/loadbalancing/adrs/0003. After the multiscale colouring, each tree is
+See the ADR toolbox/loadbalancing/adrs/0003. After the bottom-up propagation, each tree is
 a union of few root cells, and tree 0 hands over all of them. If a sequence of trees
 holds exactly the leaves of one coarse cell c (the trees of i_1 3^(kd), i_2 3^(kd), ...
 leaves whose sum is a multiple of 3^((k+1)d), along the space-filling curve), tree 0 does
@@ -27,7 +27,7 @@ import numpy as np
 
 from ..Tree import Tree
 from . import TreeArrays
-from .MultiscaleColouring import multiscale_colouring
+from .BottomUpPropagation import bottom_up_propagation
 
 
 @dataclass
@@ -92,9 +92,11 @@ def _contains(level: int, coordinates, inner_level: int, inner_coordinates) -> b
     ) == tuple(coordinates)
 
 
-def chain_partitions(peano_tree: Tree, minimum_chain_length: int = 2) -> list[Chain]:
+def multiscale_tree_topology(
+    peano_tree: Tree, minimum_chain_length: int = 2
+) -> list[Chain]:
     """!
-    Find the chains of partitions and give the cells of a chain to its head
+    Find the chains of the multiscale tree topology and give the cells of a chain to its head
 
     A cell c forms a chain if
 
@@ -108,7 +110,7 @@ def chain_partitions(peano_tree: Tree, minimum_chain_length: int = 2) -> list[Ch
     A head without cells of its own is not a tree. In the cell c of a chain, all cells which hold the leaves
     of several trees, and which are not part of a nested chain, get the number of the head.
     This colouring makes the head the parent of the other trees. The routine runs
-    the multiscale colouring first if the tree has not been coloured yet, as only the complete blocks of
+    the bottom-up propagation first if the tree has not been coloured yet, as only the complete blocks of
     this colouring are root cells.
 
     @param peano_tree: toolbox.loadbalancing.api.Tree.Tree
@@ -121,7 +123,7 @@ def chain_partitions(peano_tree: Tree, minimum_chain_length: int = 2) -> list[Ch
       The maximal chains (the nested ones are attached to them).
     """
     if not getattr(peano_tree, "_early_forks", False):
-        multiscale_colouring(peano_tree)
+        bottom_up_propagation(peano_tree)
 
     weights, colours = TreeArrays.read_arrays(peano_tree)
     leaf_mask = TreeArrays.leaf_masks(weights)

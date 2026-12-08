@@ -18,11 +18,11 @@ toolbox/loadbalancing/adrs/0003):
   (finest level first). The baseline.
 - quantised: pass 1, chunk sizes of multiples of 3^(k d) leaves, as coarse as the balance
   (--tolerance) allows.
-- multiscale: pass 2, the trees fork as soon as the mesh has reached the level of their root cells. The
+- bottom-up-propagation: pass 2, the trees fork as soon as the mesh has reached the level of their root cells. The
   plan hands out chunks along the space-filling curve (traversal sfc). Equidistant chunk sizes.
-- quantised+multiscale: passes 1 and 2.
-- chains: pass 3 on top of the multiscale colouring, equidistant chunk sizes.
-- quantised+chains: passes 1, 2 and 3.
+- quantised+bottom-up-propagation: passes 1 and 2.
+- multiscale-tree-topology: pass 3 on top of the bottom-up propagation, equidistant chunk sizes.
+- quantised+multiscale-tree-topology: passes 1, 2 and 3.
 
 For each strategy, the script prints the number of splits, the depth of the tree topology (1: all trees are
 children of tree 0), the levels on which the trees fork (the mesh has level 2 when it has 27 cells per axis),
@@ -50,14 +50,14 @@ import toolbox.loadbalancing.api.strategies.SplitPlan as SplitPlan
 import toolbox.loadbalancing.api.output.Hardcoded as Hardcoded
 
 
-## Strategy to (quantised chunk sizes, multiscale colouring, chains)
+## Strategy to (quantised chunk sizes, bottom-up propagation, multiscale tree topology)
 Strategies = {
     "equidistant": (False, False, False),
     "quantised": (True, False, False),
-    "multiscale": (False, True, False),
-    "quantised+multiscale": (True, True, False),
-    "chains": (False, False, True),
-    "quantised+chains": (True, False, True),
+    "bottom-up-propagation": (False, True, False),
+    "quantised+bottom-up-propagation": (True, True, False),
+    "multiscale-tree-topology": (False, False, True),
+    "quantised+multiscale-tree-topology": (True, False, True),
 }
 Verbosities = {mode.name.lower(): mode for mode in peano4.api.LoggerVerbosity}
 
@@ -95,7 +95,7 @@ def parse_arguments():
         "--traversal",
         choices=["bfs_finest_first", "bfs", "dfs"],
         default="bfs_finest_first",
-        help="Order in which the baseline strategies (without multiscale colouring) hand out the leaves",
+        help="Order in which the baseline strategies (without bottom-up propagation) hand out the leaves",
     )
     parser.add_argument(
         "--verbosity",
@@ -124,7 +124,7 @@ def read_mesh(arguments):
 
 def decompose(arguments, strategy):
     """! Split the mesh with one strategy and return the tree and the Hardcoded arguments"""
-    quantised, multiscale, chains = Strategies[strategy]
+    quantised, propagation, topology = Strategies[strategy]
     tree = read_mesh(arguments)
     with contextlib.redirect_stdout(io.StringIO()):
         if quantised:
@@ -141,10 +141,10 @@ def decompose(arguments, strategy):
         SplitTrees.split_tree(
             tree,
             decomposition=decomposition,
-            traversal="sfc" if multiscale or chains else arguments.traversal,
+            traversal="sfc" if propagation or topology else arguments.traversal,
             periodic_BC=[False, False, False],
-            multiscale_colouring=multiscale,
-            chain_partitions=chains,
+            bottom_up_propagation=propagation,
+            multiscale_tree_topology=topology,
         )
     mesh_name = os.path.basename(arguments.mesh_file).split(".")[0]
     tree._name = f"{mesh_name}, {strategy}, {arguments.trees} trees"

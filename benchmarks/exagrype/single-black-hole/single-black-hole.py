@@ -268,7 +268,7 @@ def parse_arguments():
         "--decomposition",
         choices=["equidistant", "quantised"],
         default="equidistant",
-        help="Chunk sizes of the hardcoded load balancing. equidistant: every tree gets the same number of cells. quantised: chunk sizes are multiples of 3^(k*d) cells as coarse as --quantised-tolerance allows, i.e. trees hold (almost) complete subtrees and few virtual cells. The trees fork as early as possible: quantised implies --multiscale-colouring.",
+        help="Chunk sizes of the hardcoded load balancing. equidistant: every tree gets the same number of cells. quantised: chunk sizes are multiples of 3^(k*d) cells as coarse as --quantised-tolerance allows, i.e. trees hold (almost) complete subtrees and few virtual cells. The trees fork as early as possible: quantised implies --bottom-up-propagation.",
     )
     balancing.add_argument(
         "--quantised-tolerance",
@@ -277,20 +277,20 @@ def parse_arguments():
         help="Largest relative deviation of a quantised chunk from the optimum (--decomposition quantised).",
     )
     balancing.add_argument(
-        "--multiscale-colouring",
+        "--bottom-up-propagation",
         action="store_true",
         help="Second pass of the quantised decomposition: the trees fork as soon as the mesh has reached the level of their root cells instead of waiting for the finest level (hardcoded load balancing, bottom-up splits only).",
     )
     balancing.add_argument(
-        "--chains",
+        "--multiscale-tree-topology",
         action="store_true",
-        help="Third pass of the quantised decomposition: chains of partitions fork one coarse cell and split again, i.e. the trees form a hierarchy. Implies --multiscale-colouring.",
+        help="Third pass of the quantised decomposition: multiscale tree topologies fork one coarse cell and split again, i.e. the trees form a hierarchy. Implies --bottom-up-propagation.",
     )
     balancing.add_argument(
         "--traversal",
         choices=["bfs_finest_first", "bfs", "dfs", "sfc"],
         default=None,
-        help="Order in which the offline plan hands out the leaves. The default is sfc (chunks along the space-filling curve, in the order in which Peano forks the trees) with --multiscale-colouring or --chains, and bfs_finest_first otherwise.",
+        help="Order in which the offline plan hands out the leaves. The default is sfc (chunks along the space-filling curve, in the order in which Peano forks the trees) with --bottom-up-propagation or --multiscale-tree-topology, and bfs_finest_first otherwise.",
     )
     balancing.add_argument(
         "--split-mode",
@@ -364,14 +364,14 @@ def parse_arguments():
         parser.error("--trees has to be at least 2 for the hardcoded load balancing")
     if arguments.mesh_file is not None and arguments.load_balancing != "hardcoded":
         parser.error("--mesh-file requires --load-balancing hardcoded")
-    arguments.multiscale_colouring = (
-        arguments.multiscale_colouring
-        or arguments.chains
+    arguments.bottom_up_propagation = (
+        arguments.bottom_up_propagation
+        or arguments.multiscale_tree_topology
         or arguments.decomposition == "quantised"
     )
-    if arguments.multiscale_colouring and arguments.split_mode != "bottom-up":
+    if arguments.bottom_up_propagation and arguments.split_mode != "bottom-up":
         parser.error(
-            "--multiscale-colouring, --chains and --decomposition quantised need --split-mode bottom-up"
+            "--bottom-up-propagation, --multiscale-tree-topology and --decomposition quantised need --split-mode bottom-up"
         )
     if arguments.quantised_tolerance < 0.0:
         parser.error("--quantised-tolerance must not be negative")
@@ -555,15 +555,15 @@ def create_load_balancing(arguments):
             peano_tree=tree, number_of_subtrees=arguments.trees
         )
     traversal = arguments.traversal or (
-        "sfc" if arguments.multiscale_colouring else "bfs_finest_first"
+        "sfc" if arguments.bottom_up_propagation else "bfs_finest_first"
     )
     SplitTrees.split_tree(
         tree,
         decomposition=decomposition,
         traversal=traversal,
         periodic_BC=[False, False, False],
-        multiscale_colouring=arguments.multiscale_colouring,
-        chain_partitions=arguments.chains,
+        bottom_up_propagation=arguments.bottom_up_propagation,
+        multiscale_tree_topology=arguments.multiscale_tree_topology,
     )
     destination_ranks = Hardcoded.assign_trees_to_ranks_round_Robin(
         number_of_subtrees=tree.number_of_subtrees, max_ranks=1

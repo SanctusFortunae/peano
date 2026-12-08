@@ -27,7 +27,7 @@ namespace toolbox {
  * (deterministic) setup. It also comes in handy whenever you can transform
  * your dynamic load balancing challenge into an offline problem. The load
  * balancing's Python API contains all the tools to derive good balancing
- * strategies for offline problems (see @ref page_toolbox_loadbalancing_api).
+ * strategies for offline problems (see @ref page_toolbox_loadbalancing_offline).
  *
  *
  * ## Enumerated splits
