@@ -63,7 +63,7 @@ are optional, i.e. you pick what you need. All steps live in `src/toolbox/loadba
 | Inspection | `visualize.TreeVisualizer.TreeVisualizer()`, `visualize.DecompositionVisualizer.plot_decomposition()` | Pictures of a tree or of its decomposition. | @ref offline_lb_tree_visualiser |
 | Postprocessing | `postprocessing.plot_load_distribution` | Compares the plan with what the run realises. | @ref offline_lb_postprocessing |
 
-The flow chart shows the same steps in the order in which they run. Green steps are the strategies of
+The flow chart shows the same steps in the order in which they run. Where a row has several nodes, pick one of them (every alternative leads to the next row). Green steps are the strategies of
 `toolbox.loadbalancing.api.strategies`, dashed ones are optional, and `split_tree()` runs the steps inside the grey frame in one call. The
 dotted arrows mark where you can look at an intermediate result (see @ref offline_lb_logger).
 
