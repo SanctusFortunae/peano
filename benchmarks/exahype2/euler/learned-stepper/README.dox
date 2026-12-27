@@ -1,0 +1,186 @@
+/**
+
+@page benchmarks_exahype2_euler_learned_stepper Learned Patch Update (Euler Equations)
+
+\tableofcontents
+
+A small neural network does the patch update here instead of the Finite Volume
+solver. You first record what the solver does, then train the network on these
+updates, and finally let it take over. Patches where the network can't be trusted
+go back to the solver. Training and simulation are both C++ (LibTorch).
+
+The solver is @ref exahype2.api.fv.RusanovWithExplicitEuler for the 2d Euler
+equations, with patches of 9x9 volumes. The set-up is a density wave which moves
+with constant velocity and pressure, so we know the exact solution. The default
+wave is the one from @ref benchmarks_exahype2_euler_smooth_setup.
+
+The network is slower than the solver here. This is an example of how to plug a
+network into ExaHyPE, not a way to speed up Euler.
+
+
+## The network
+
+For the face between two volumes with the states @f$ Q_L @f$ and @f$ Q_R @f$, the
+flux is
+
+@f$ F = \frac{1}{2} \left( f(Q_L) + f(Q_R) \right) - \frac{1}{2} d(Q_L,Q_R) \left( Q_R - Q_L \right) @f$
+
+with the exact Euler flux @f$ f @f$. This is the Rusanov flux, except that the
+damping @f$ d \geq 0 @f$ (one value per unknown) comes from the network and not from
+the maximum eigenvalue. All faces share one network. Both sides of a face use the
+same flux, so mass, momentum and energy are conserved even if the network is wrong.
+
+
+## How it plugs into ExaHyPE
+
+learned-stepper.py subclasses the numerical scheme and adds one task after the
+solver's patch update (@ref page_exahype_programmers_guide_manipulate_solver_steps).
+This task gets the old patch with its halo and the solver's new patch. It can
+record both, compare the new patch with the network's, or overwrite it. ExaHyPE
+computes the maximum eigenvalue and the face data afterwards, so they fit to
+whatever is in the patch by then.
+
+| File | Content |
+|------|---------|
+| learned-stepper.py | Generates and builds the executable |
+| TravellingWave.h, .cpp | Initial and boundary conditions |
+| TrainingDataRecorder.h, .cpp | Writes the solver's updates into a file |
+| LearnedStepper.h, .cpp | Shadow mode, replacement and hand-back |
+| FluxNetwork.h | The network and its flux, shared with the trainer |
+| record-training-data.py | Runs the executable for many waves |
+| trainer | Trains the network |
+
+
+## Prepare benchmark
+
+Configure Peano with CMake and
+
+~~~~~~~~~~~~~~~~~~~~~~~
+-DENABLE_EXAHYPE=ON -DENABLE_LOADBALANCING=ON -DENABLE_BLOCKSTRUCTURED=ON
+~~~~~~~~~~~~~~~~~~~~~~~
+
+and build it. This doesn't work with the autotools, as we need CMake to find
+LibTorch. Download LibTorch (C++, CPU) from https://pytorch.org and unpack it. Below,
+LIBTORCH is the absolute path of its directory. Set the Python path:
+
+~~~~~~~~~~~~~~~~~~~~~~~
+export PYTHONPATH=<path-to-peano4-repository>/src
+~~~~~~~~~~~~~~~~~~~~~~~
+
+
+## Run
+
+Build the executable and the trainer:
+
+~~~~~~~~~~~~~~~~~~~~~~~
+python3 learned-stepper.py --libtorch $LIBTORCH --output-directory build
+cmake -S trainer -B build-trainer -DCMAKE_PREFIX_PATH=$LIBTORCH
+cmake --build build-trainer
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Record the training data. By default, these are 118 training waves and three test
+waves, 1.7 GByte in total. -j is the number of simulations that run at once:
+
+~~~~~~~~~~~~~~~~~~~~~~~
+python3 record-training-data.py --executable build/learned-stepper --output data -j 4
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Train the network. Smooth and perturbed waves are passed as two groups, as their
+updates differ a lot in size and each group gets its own scaling:
+
+~~~~~~~~~~~~~~~~~~~~~~~
+./build-trainer/train-flux-network --train data/smooth-*/samples.bin --train data/perturbed-*/samples.bin --test data/test-*/samples.bin --output network
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Run it next to the solver (shadow) and then in place of the solver (replace):
+
+~~~~~~~~~~~~~~~~~~~~~~~
+export LEARNED_STEPPER_MODEL=$PWD/network
+mkdir shadow replace
+(cd shadow  && LEARNED_STEPPER_MODE=shadow  ../build/learned-stepper)
+(cd replace && LEARNED_STEPPER_MODE=replace ../build/learned-stepper)
+python3 ../smooth-convergence-test/compute-errors.py replace
+~~~~~~~~~~~~~~~~~~~~~~~
+
+LibTorch ships its own OpenMP library. If Peano is configured with
+-DWITH_MULTITHREADING=omp and the executable stops with "version GOMP_... not
+found", make it use the compiler's library:
+
+~~~~~~~~~~~~~~~~~~~~~~~
+export LD_PRELOAD=$(gcc -print-file-name=libgomp.so.1)
+~~~~~~~~~~~~~~~~~~~~~~~
+
+learned-stepper.csv holds one line per time step: the number of patches on the
+network, the relative difference between the network's and the solver's updates,
+and the total mass. hand-back.csv lists each patch that changes sides. All
+environment variables are documented in LearnedStepper.h, TrainingDataRecorder.h
+and TravellingWave.h.
+
+
+## Hand-back
+
+With LEARNED_STEPPER_MODE=replace, a patch returns to the solver if the network
+and the solver disagree too much, or if its solution leaves the range of the
+training data. It returns to the network after ten calm time steps. Where a
+network patch meets a solver patch, both use the solver's flux, so nothing is lost
+between them. LEARNED_STEPPER_HAND_BACK=off switches this off.
+
+Two runs to see it: in the first one, the pressure is far outside the training data
+and all patches go to the solver. The second one has some initial noise and a very
+low alarm level, so some patches (mostly at the boundary) switch back and forth:
+
+~~~~~~~~~~~~~~~~~~~~~~~
+mkdir out-of-range mixed
+(cd out-of-range && WAVE_PRESSURE=4 LEARNED_STEPPER_MODE=replace ../build/learned-stepper)
+(cd mixed && WAVE_NOISE=0.01 LEARNED_STEPPER_DISAGREEMENT=0.02 LEARNED_STEPPER_MODE=replace ../build/learned-stepper)
+~~~~~~~~~~~~~~~~~~~~~~~
+
+
+## Checks
+
+- LEARNED_STEPPER_MODE=off and shadow give exactly the same output files as
+  smooth-convergence-test.py --scheme fv with the same mesh and end time.
+- LEARNED_STEPPER_MODEL=rusanov replaces the network by Rusanov's damping. With
+  LEARNED_STEPPER_MODE=replace, the result has to match the solver up to round-off.
+- With --periodic, the total mass stays constant up to round-off, even if some
+  patches use the network and others the solver.
+
+
+## Results
+
+All numbers are for the default mesh (27x27 patches, i.e. 243 volumes per axis), the
+end time 0.05, and one network trained with the commands above (seed 1). The
+error is the root mean square error of the density against the exact solution.
+
+| Setup | Solver | Network | Network / solver |
+|-------|-------:|--------:|-----------------:|
+| Default wave | 4.77e-03 | 4.79e-03 | 1.00 |
+| Eight unseen random waves | 2.20e-03 to 3.94e-02 | 2.21e-03 to 3.88e-02 | 0.98 to 1.00 |
+
+The eight waves were not used for training, but have the same parameter ranges. No
+patch went back to the solver in these runs.
+
+The ratio alone doesn't say much about the network. An untrained one even gets 0.59
+for the default wave, but its result is far from the solver's: they differ
+by 41 per cent of the solver's error (root mean square). For the trained network,
+this is at most 1.8 per cent in all nine runs.
+
+A single update of the trained network is off by 0.11 per cent on the test data.
+Without training it is roughly 3 per cent, as the exact Euler flux is already built
+in.
+
+The default run takes roughly 6 s with the solver only and 40 s with the network
+(one core of an Intel i9-13900H). The 40 s include the solver's update.
+
+
+## Limitations
+
+- It is slower than the solver. Rusanov is very cheap for Euler, and we compute the
+  solver's update anyway to compare the two.
+- The network learns from the Rusanov solver, so don't expect it to be more accurate.
+- There are no shocks in the training data.
+- If the solution stays smooth and within the training range but slowly loses
+  accuracy, the hand-back doesn't notice.
+- 2d, regular meshes, one MPI rank and patches of 9x9 volumes only.
+
+*/

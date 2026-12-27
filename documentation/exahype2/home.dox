@@ -84,6 +84,7 @@ These pages are somehow dangling and need a clean-up/revision
 - Euler benchmarks
   - \subpage benchmarks_exahype2_euler_smooth_setup
   - \subpage benchmarks_exahype2_euler_point_source
+  - \subpage benchmarks_exahype2_euler_learned_stepper
 - Shallow water benchmarks
   - \subpage benchmarks_exahype2_shallow_water_artificial_tsunami
 </div>
